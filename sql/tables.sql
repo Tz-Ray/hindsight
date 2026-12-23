@@ -33,7 +33,8 @@ create table step (
     result      bigint,                 -- what went into rd
     address     bigint,                 -- where it loads from or stores to
     loaded      bigint,                 -- from memory, or from the control register
-    stored      bigint                  -- likewise
+    stored      bigint,                 -- likewise
+    because     bigint                  -- the last branch, call, trap or jump without which it would not have been executed
 );
 
 -- Interrupts have a moment t of their own. Exceptions have that of their instruction.

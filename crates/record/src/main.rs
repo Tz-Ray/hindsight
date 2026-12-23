@@ -9,9 +9,11 @@
 //! tables refer to it.
 
 mod copy;
+mod path;
 
 use copy::Table;
 use machine::{Instruction, Machine, Op, RAM, Stop, decode, elf::Program};
+use path::Path;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -145,6 +147,7 @@ struct Recorder {
     t: i64,
     instructions: BTreeMap<u32, (Instruction, u32)>,
     controls: [Option<u32>; CONTROL.len()],
+    path: Path,
     step: Table,
     trap: Table,
     control: Table,
@@ -156,6 +159,7 @@ impl Recorder {
         for trap in self.machine.log.replace(Vec::new()).unwrap_or_default() {
             let kernel = i64::from(was_kernel);
             self.trap.row(&[Some(self.t), Some(ns), wide(trap.cause), wide(trap.pc), wide(trap.value), Some(kernel)]);
+            self.path.trapped(self.t, trap.pc, self.machine.register(2), was_kernel);
             self.controls_changed();
         }
     }
@@ -182,6 +186,7 @@ impl Recorder {
         let m = &mut self.machine;
         let kernel = m.in_machine_mode();
         let pc = m.pc();
+        let because = self.path.because(pc);
         let word = m.bus.peek_word(pc);
         let i = decode(word);
         let word = if i.length == 2 { word & 0xffff } else { word };
@@ -226,11 +231,18 @@ impl Recorder {
         }
         let result = (fine && i.rd != 0 && i.rd < 32 && writes_register(i.op)).then_some(result);
         let cells = [a, b, result, address, loaded, stored].map(|v| v.map(i64::from));
-        self.step.row(&[Some(self.t), Some(ns as i64), wide(pc), cells[0], cells[1], cells[2], cells[3], cells[4], cells[5]]);
+        self.step.row(&[Some(self.t), Some(ns as i64), wide(pc), cells[0], cells[1], cells[2], cells[3], cells[4], cells[5], because]);
         if !fine {
             self.traps(ns as i64, kernel);
-        } else if is_control(i.op) || i.op == Op::Mret {
+        } else if i.op == Op::Mret {
+            let m = &self.machine;
+            self.path.resumed(self.t, m.pc(), m.register(2), m.in_machine_mode());
             self.controls_changed();
+        } else {
+            self.path.executed(self.t, pc, i, self.machine.pc(), &self.machine.bus);
+            if is_control(i.op) {
+                self.controls_changed();
+            }
         }
         self.t += 1;
         Ok(stop)
@@ -299,6 +311,7 @@ fn record() -> Result<(), String> {
         t: 1,
         instructions: BTreeMap::new(),
         controls,
+        path: Path::default(),
         step: table("step")?,
         trap: table("trap")?,
         control: table("control")?,

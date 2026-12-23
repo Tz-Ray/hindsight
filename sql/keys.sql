@@ -1,5 +1,8 @@
 -- After loading, because it is quicker so.
 
+-- Assembly code often does not say how long a routine is. Then it goes on up to the next name.
+update symbol set size = coalesce((select min(address) from symbol after where after.address > symbol.address) - address, 0) where size = 0;
+
 alter table symbol add primary key (address, name);
 alter table instruction add primary key (pc);
 alter table start_register add primary key (number);

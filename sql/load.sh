@@ -18,6 +18,6 @@ here=$(cd "$(dirname "$0")" && pwd)
     for table in symbol instruction start_register start_control start_memory step trap control outside; do
         echo "\\copy $table from '$from/$table.copy'"
     done
-    cat "$here/keys.sql" "$here/flow.sql" "$here/check.sql"
+    cat "$here/keys.sql" "$here/flow.sql" "$here/check.sql" "$here/questions.sql"
     echo "commit;"
 } | psql --no-psqlrc --quiet --set ON_ERROR_STOP=1

@@ -59,6 +59,6 @@ select 'instructions of the program' as what, (select count(*) from instruction)
 union all
 select 'steps', (select count(*) from step), (select count(*) from wrong_step)
 union all
-select 'values read', (select count(*) from flow where source is not null), (select count(*) from wrong_value)
+select 'values read', (select count(*) from flow where source is not null and via <> 'path'), (select count(*) from wrong_value)
 union all
 select 'next instructions', (select count(*) - 1 from event), (select count(*) from wrong_order);

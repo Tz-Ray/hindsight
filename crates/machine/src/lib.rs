@@ -10,10 +10,9 @@ mod decode;
 pub mod elf;
 mod protection;
 
-pub use bus::{RAM, Uart};
+pub use bus::{Bus, RAM, Uart};
 pub use decode::{Instruction, Op, decode};
 
-use bus::Bus;
 use decode::{NOWHERE, is_compressed};
 use protection::Protection;
 use std::hash::{DefaultHasher, Hash, Hasher};

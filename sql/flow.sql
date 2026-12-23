@@ -35,10 +35,11 @@ analyze written;
 -- Every value that a step read: from which place, and which step had written it there.
 create table flow (
     t           bigint not null,
-    via         text not null,          -- a, b: the two registers of the instruction; memory; control
+    via         text not null,          -- a, b: the two registers of the instruction; memory; control;
+                                        -- path: no value, but the decision that led here
     place       bigint not null,
     source      bigint,                 -- 0 if it was there from the start; null for devices, which nobody recorded
-    value       bigint not null
+    value       bigint
 );
 
 -- One pass over all writes and reads, sorted by place and time, finds the last write before each read. At the same t, reading
@@ -59,6 +60,8 @@ with access as (
 select t, via, place, source, value
 from (select *, max(t) filter (where via is null) over (partition by place order by t, via is null) as source from access) numbered
 where via is not null;
+
+insert into flow select t, 'path', 0, because, null from step where because is not null;
 
 alter table flow add primary key (t, via, place);
 create index on flow (source, t);
