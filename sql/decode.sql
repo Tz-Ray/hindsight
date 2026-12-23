@@ -13,7 +13,7 @@ create or replace function riscv.extend(value bigint, n int) returns bigint immu
 
 create or replace function riscv.decode_full(word bigint)
 returns table (length smallint, rd smallint, rs1 smallint, rs2 smallint, imm bigint, op text)
-immutable parallel safe language sql as $$
+immutable parallel safe language sql begin atomic
     select 4::smallint,
         nullif(case when f.kind in ('branch', 'store', 'system', 'illegal') then 0 else bits(word, 11, 7) end, 0)::smallint,
         case when f.kind in ('upper', 'jal', 'system', 'illegal') or f.op like 'csrr_i' then null else bits(word, 19, 15) end::smallint,
@@ -55,12 +55,12 @@ immutable parallel safe language sql as $$
         ) as form(opcode, kind, op) where opcode = word & 127
         union all
         select 'illegal', 'illegal'
-        limit 1) f
-$$;
+        limit 1) f;
+end;
 
 create or replace function riscv.decode_short(word bigint)
 returns table (length smallint, rd smallint, rs1 smallint, rs2 smallint, imm bigint, op text)
-immutable parallel safe language sql as $$
+immutable parallel safe language sql begin atomic
     select 2::smallint, nullif(f.rd, 0)::smallint, f.rs1::smallint, f.rs2::smallint, f.imm, coalesce(f.op, 'illegal')
     from (select bits(word, 11, 7) as r, 8 + bits(word, 9, 7) as r1, 8 + bits(word, 4, 2) as r2, bits(word, 6, 2) as r3,
                  extend(bits(word, 12, 12, 5) | bits(word, 6, 2), 6) as small,
@@ -102,13 +102,13 @@ immutable parallel safe language sql as $$
         ) as form(quadrant, three, rd, rs1, rs2, imm, op) where quadrant = word & 3 and three = bits(word, 15, 13)
         union all
         select null, null, null, null, null, null, 'illegal'
-        limit 1) f
-$$;
+        limit 1) f;
+end;
 
 create or replace function riscv.decode(word bigint)
 returns table (length smallint, rd smallint, rs1 smallint, rs2 smallint, imm bigint, op text)
-immutable parallel safe language sql as $$
+immutable parallel safe language sql begin atomic
     select d.* from decode_full(word) d where word & 3 = 3
     union all
-    select d.* from decode_short(word & 65535) d where word & 3 <> 3
-$$;
+    select d.* from decode_short(word & 65535) d where word & 3 <> 3;
+end;

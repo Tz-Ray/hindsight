@@ -1,0 +1,16 @@
+|1|esc_context+252|(from outside)|00000111 -> 00001111
+esc_context+252|15700|resume+118|lw t6, 124(a0)|a0 = 0x80007570 -> t6 = 0x0000000f from esc_context+252
+t6|15743|trap+110|sw t6, 124(a0)|a0 = 0x80007570, t6 = 0x0000000f -> esc_context+252 = 0x0000000f
+esc_context+254|16052|resume+118|lw t6, 124(a0)|a0 = 0x80007570 -> t6 = 0x0000000f from esc_context+252
+t6|16098|trap+110|sw t6, 124(a0)|a0 = 0x80007570, t6 = 0x0000000f -> esc_context+252 = 0x0000000f
+esc_context+252|16418|resume+118|lw t6, 124(a0)|a0 = 0x80007570 -> t6 = 0x0000000f from esc_context+252
+t6|16435|run_supervisor+148|beq a5, t6, run_supervisor+286|a5 = 0x00000003, t6 = 0x0000000f -> goes on
+decided by that|16809|run_supervisor+148|beq a5, t6, run_supervisor+286|a5 = 0x00000004, t6 = 0x0000000f -> goes on
+decided by that|17182|run_supervisor+148|beq a5, t6, run_supervisor+286|a5 = 0x00000005, t6 = 0x0000000f -> goes on
+decided by that|17555|run_supervisor+148|beq a5, t6, run_supervisor+286|a5 = 0x00000006, t6 = 0x0000000f -> goes on
+decided by that|17928|run_supervisor+148|beq a5, t6, run_supervisor+286|a5 = 0x00000007, t6 = 0x0000000f -> goes on
+decided by that|18302|run_supervisor+148|beq a5, t6, run_supervisor+286|a5 = 0x00000008, t6 = 0x0000000f -> goes on
+decided by that|18675|run_supervisor+148|beq a5, t6, run_supervisor+286|a5 = 0x00000009, t6 = 0x0000000f -> goes on
+decided by that|19048|run_supervisor+148|beq a5, t6, run_supervisor+286|a5 = 0x0000000a, t6 = 0x0000000f -> goes on
+decided by that|19408|run_supervisor+168|bne a0, zero, run_supervisor+138|a0 = 0x00000000 -> goes on
+decided by that|19409|run_supervisor+170|lw a1, 0(s1)|s1 = 0x8000af04 -> load access fault at 0x8000af04

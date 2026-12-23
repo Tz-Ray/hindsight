@@ -204,7 +204,7 @@ impl Recorder {
         let control = if i.op == Op::Mret { 0x341 } else { i.imm as u32 };
         let control = (is_control(i.op) || i.op == Op::Mret).then(|| m.control_register(control)).flatten();
 
-        let stop = m.run(ns + 1);
+        let stop = m.one();
         let fine = m.log.as_ref().is_none_or(Vec::is_empty);
         // Also a result for x0 is kept somewhere.
         let result = m.register(usize::from(i.rd));

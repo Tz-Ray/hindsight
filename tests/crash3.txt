@@ -1,0 +1,7 @@
+|1|esc_context+392|(from outside)|10010000 -> 11010000
+esc_context+392|21133|resume+20|lw sp, 8(a0)|a0 = 0x80007670 -> sp = 0x80009fd0 from esc_context+392
+sp|21165|run_estimator+84|addi a0, sp, 40|sp = 0x80009fd0 -> a0 = 0x80009ff8
+a0|21167|read_state|add a3, zero, a0|a0 = 0x80009ff8 -> a3 = 0x80009ff8
+a3|21189|trap+44|sw a3, 52(a0)|a0 = 0x80007670, a3 = 0x80009ff8 -> esc_context+436 = 0x80009ff8
+esc_context+436|21558|resume+52|lw a3, 52(a0)|a0 = 0x80007670 -> a3 = 0x80009ff8 from esc_context+436
+a3|21596|read_state+72|sw t3, 8(a3)|a3 = 0x80009ff8, t3 = 0x00000000 -> store access fault at guidance

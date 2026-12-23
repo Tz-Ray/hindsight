@@ -295,20 +295,38 @@ impl Machine {
                 self.interrupt();
             }
             self.instructions += 1;
-            if let Err(Trouble) = self.step(watch) {
-                match self.trouble.clone() {
-                    Break::Exception(e) => {
-                        if !e.counted && !(self.like_qemu && e.cause != Cause::FetchFault && self.alone(self.registers.pc)) {
-                            self.instructions -= 1;
-                        }
-                        self.trap(e.cause as u32, e.value);
-                    }
-                    Break::Stop(Stop::Time) => return Ok(()), // something changed about time
-                    Break::Stop(stop) => return Err(stop),
-                }
+            if let Err(Trouble) = self.step(watch)
+                && let Some(stop) = self.trouble()
+            {
+                return if stop == Stop::Time { Ok(()) } else { Err(stop) }; // Time: something changed about it
             }
         }
         Ok(())
+    }
+
+    /// Goes to the handler after an exception, or says why the machine stops.
+    fn trouble(&mut self) -> Option<Stop> {
+        match self.trouble.clone() {
+            Break::Exception(e) => {
+                if !e.counted && !(self.like_qemu && e.cause != Cause::FetchFault && self.alone(self.registers.pc)) {
+                    self.instructions -= 1;
+                }
+                self.trap(e.cause as u32, e.value);
+                None
+            }
+            Break::Stop(stop) => Some(stop),
+        }
+    }
+
+    /// Executes one instruction, without a look at interrupts. If it fails, the next one is the first of the handler. In contrast,
+    /// [`Machine::run`] goes on after that, because an instruction that fails takes no time.
+    pub fn one(&mut self) -> Stop {
+        self.end = self.instructions + 1;
+        self.instructions += 1;
+        match self.step(&mut Nobody) {
+            Ok(()) => Stop::Time,
+            Err(Trouble) => self.trouble().unwrap_or(Stop::Time),
+        }
     }
 
     fn pending(&self) -> u32 {

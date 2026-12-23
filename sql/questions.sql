@@ -2,14 +2,14 @@
 
 -- ------------------------------------------------------------------------------------------------------------------ names
 
-create function place_name(place bigint) returns text stable parallel safe language sql as $$
+create function place_name(place bigint) returns text stable parallel safe language sql begin atomic
     select case
         when place < 32 then ('{zero,ra,sp,gp,tp,t0,t1,t2,s0,s1,a0,a1,a2,a3,a4,a5,a6,a7,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,t3,t4,t5,t6}'::text[])[place + 1]
         when place < 4096 then coalesce((select name from riscv.control_name where number = place), 'csr' || place)
         else coalesce((select name || case when place > address then '+' || place - address else '' end
                        from symbol where address <= place and place < address + greatest(size, 1) order by address desc, size limit 1), riscv.hex(place))
-    end
-$$;
+    end;
+end;
 
 -- The program, as an assembler would show it
 create view listing as
@@ -71,52 +71,52 @@ analyze turn;
 -- ------------------------------------------------------------------------------------------------------------------ state
 
 -- Everything in the computer just before moment `at`, and since when it is so
-create function state(at bigint) returns table (place bigint, value bigint, since bigint) stable parallel safe language sql as $$
+create function state(at bigint) returns table (place bigint, value bigint, since bigint) stable parallel safe language sql begin atomic
     select p.place, w.value, w.t
     from written p cross join lateral (
         select value, t from written w where w.place = p.place and w.t < $1 order by w.t desc limit 1) w
-    where p.t = 0
-$$;
+    where p.t = 0;
+end;
 
-create function registers(at bigint) returns table (register text, value text, since bigint) stable language sql as $$
+create function registers(at bigint) returns table (register text, value text, since bigint) stable language sql begin atomic
     select place_name(n), riscv.hex(w.value), w.t
     from generate_series(1, 31) n cross join lateral (
         select value, t from written w where w.place = n and w.t < $1 order by w.t desc limit 1) w
-    order by n
-$$;
+    order by n;
+end;
 
-create function word_at(address bigint, at bigint) returns bigint stable parallel safe language sql as $$
+create function word_at(address bigint, at bigint) returns bigint stable parallel safe language sql begin atomic
     select sum(w.value << 8 * n)::bigint
     from generate_series(0, 3) n cross join lateral (
-        select value from written w where w.place = $1 + n and w.t < $2 order by w.t desc limit 1) w
-$$;
+        select value from written w where w.place = $1 + n and w.t < $2 order by w.t desc limit 1) w;
+end;
 
 -- ------------------------------------------------------------------------------------------------------------------ causes
 
 -- Everything on which moment `at` depends, back to moment `since`. Values only, or also the decisions that led there.
-create function causes(at bigint, since bigint default 1, decisions boolean default true) returns table (t bigint) stable language sql as $$
+create function causes(at bigint, since bigint default 1, decisions boolean default true) returns table (t bigint) stable language sql begin atomic
     with recursive cause(t) as (
         select $1
         union
         select f.source from cause c join flow f using (t) where f.source >= $2 and ($3 or f.via <> 'path')
     )
-    select t from cause
-$$;
+    select t from cause;
+end;
 
 -- Everything that depends on moment `at`, up to moment `until`
-create function effects(at bigint, until bigint, decisions boolean default true) returns table (t bigint) stable language sql as $$
+create function effects(at bigint, until bigint, decisions boolean default true) returns table (t bigint) stable language sql begin atomic
     with recursive effect(t) as (
         select $1
         union
         select f.t from effect e join flow f on f.source = e.t where f.t <= $2 and ($3 or f.via <> 'path')
     )
-    select t from effect
-$$;
+    select t from effect;
+end;
 
 -- How did `cause` lead to `effect`? The shortest chain from one to the other, in the order in which it happened. A step in it
 -- says by what it depends on the one before: a register, a place in memory, or a decision.
 create function chain(cause bigint, effect bigint, decisions boolean default true)
-returns table (t bigint, via text) language plpgsql as $$
+returns table (t bigint, via text) language plpgsql set search_path from current as $$
 declare
     steps int := 0;     -- from here to the effect
     at bigint := cause;

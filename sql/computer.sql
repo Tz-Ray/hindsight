@@ -7,20 +7,21 @@
 -- Every place where an instruction could begin
 create table code (pc bigint primary key, word bigint not null, length smallint not null, rd smallint, rs1 smallint, rs2 smallint, imm bigint, op text not null);
 
-create function read_code() returns void language sql as $$
+create function read_code() returns void language sql begin atomic
     insert into code
     select m.address, case d.length when 2 then w.word & 65535 else w.word end, d.*
     from start_memory m
          join lateral (select sum(value::bigint << 8 * (address - m.address)::int)::bigint as word from start_memory
                        where address >= m.address and address < m.address + 4) w on true
          cross join lateral decode(w.word) d
-    where m.address % 2 = 0 and m.address between (select min(pc) from instruction) and (select max(pc) from instruction)
-    on conflict do nothing
-$$;
+    where m.address % 2 = 0 and m.address between (select min(pc) from instruction) and (select max(pc) from instruction);
+end;
+select read_code();
+analyze code;
 
 -- What programs in user mode may read (1), write (2) or execute (4), as a set of addresses. The entry with the lowest number
 -- decides, so each one is only about what those before it have left.
-create function riscv.allowed(config bigint[], address bigint[], what int) returns int8multirange immutable language sql as $$
+create or replace function riscv.allowed(config bigint[], address bigint[], what int) returns int8multirange immutable language sql begin atomic
     select coalesce(range_agg(own - before) filter (where bits & what <> 0), '{}')
     from (
         select bits, int8multirange(area) as own, coalesce(range_agg(area) over (order by n rows between unbounded preceding and 1 preceding), '{}') as before
@@ -32,11 +33,11 @@ create function riscv.allowed(config bigint[], address bigint[], what int) retur
                  when 2 then int8range(here * 4, here * 4 + 4)
                  when 3 then int8range((here & ~ones) * 4, (here | ones) * 4 + 4)
                  else 'empty' end as area) a
-    ) entry
-$$;
+    ) entry;
+end;
 
 -- A number as bytes, the lowest first
-create function riscv.little(value bigint, bytes int) returns bytea immutable parallel safe language sql return
+create or replace function riscv.little(value bigint, bytes int) returns bytea immutable parallel safe language sql return
 case bytes
     when 1 then set_byte('\x00', 0, (value & 255)::int)
     when 2 then set_byte(set_byte('\x0000', 0, (value & 255)::int), 1, (value >> 8 & 255)::int)
@@ -44,7 +45,7 @@ case bytes
                            2, (value >> 16 & 255)::int), 3, (value >> 24 & 255)::int) end;
 
 -- And back. In PostgreSQL | and << have the same precedence, unlike in most languages.
-create function riscv.number(memory bytea, at int, bytes int) returns bigint immutable parallel safe language sql return
+create or replace function riscv.number(memory bytea, at int, bytes int) returns bigint immutable parallel safe language sql return
 case bytes
     when 1 then get_byte(memory, at)
     when 2 then get_byte(memory, at) | (get_byte(memory, at + 1) << 8)
@@ -52,7 +53,7 @@ case bytes
 
 create function computer(moments bigint)
 returns table (t bigint, ns bigint, pc bigint, a bigint, b bigint, result bigint, address bigint, loaded bigint, stored bigint, cause bigint)
-stable language sql as $$
+stable language sql begin atomic
 with recursive computer as (
     select 0::bigint as t, s.ns, s.pc,
            array[0] || (select array_agg(value order by number) from start_register) as x,
@@ -68,7 +69,7 @@ with recursive computer as (
            -- what it did to get here
            null::bigint as was_ns, null::bigint as was_pc, null::bigint as a, null::bigint as b, null::bigint as result, null::bigint as address,
            null::bigint as loaded, null::bigint as stored, null::bigint as cause
-    from step s where s.t = 1
+    from step s where s.t = 1 and s.ns < 1000 -- only for recordings that begin with the start
 
     union all
 
@@ -159,5 +160,5 @@ with recursive computer as (
                  when 33570820 then (m.compare & 4294967295) | (d.stored << 32) end end as compare offset 0) alarm
     where m.t < moments and (i.op is not null or now.interrupt is not null)
 )
-select t, was_ns, was_pc, a, b, result, address, loaded, stored, cause from computer where t > 0
-$$;
+select t, was_ns, was_pc, a, b, result, address, loaded, stored, cause from computer where t > 0;
+end;
