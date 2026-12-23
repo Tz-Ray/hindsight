@@ -1,6 +1,9 @@
 -- After loading, because it is quicker so.
 
--- Assembly code often does not say how long a routine is. Then it goes on up to the next name.
+-- Assembly code often does not say how long a routine is. Then it goes on up to the next name. Labels inside of something
+-- that has a name already are only marks.
+delete from symbol where size = 0 and exists (
+    select from symbol s where s.size > 0 and s.address <= symbol.address and symbol.address < s.address + s.size);
 update symbol set size = coalesce((select min(address) from symbol after where after.address > symbol.address) - address, 0) where size = 0;
 
 alter table symbol add primary key (address, name);

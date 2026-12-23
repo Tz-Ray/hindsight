@@ -52,6 +52,22 @@ from trap t left join riscv.cause_name c using (cause) where not exists (select 
 union all
 select t, ns, place_name(address), '(from outside)', format('%s -> %s', before::int::bit(8), after::int::bit(8)) from outside;
 
+-- Whose turn is it? Every task has a stack of its own, so the stack pointer tells. A row for each stretch of time, both ends
+-- included, in which the stack pointer was in the same variable of the program.
+create table turn (since bigint primary key, until bigint not null, stack text not null);
+insert into turn
+with pointer as (
+    select t, value, lead(t, 1, (select max(t) from step)) over (order by t) as until from written where place = 2
+), named as (
+    select p.t, p.until, coalesce((select name from symbol where p.value > address and p.value <= address + size and size >= 256
+                                   order by address desc limit 1), 'other') as stack from pointer p
+), counted as (
+    select *, count(*) filter (where changed) over (order by t) as number
+    from (select *, stack is distinct from lag(stack) over (order by t) as changed from named) x
+)
+select min(t) + 1, max(until), min(stack) from counted group by number having min(t) < max(until);
+analyze turn;
+
 -- ------------------------------------------------------------------------------------------------------------------ state
 
 -- Everything in the computer just before moment `at`, and since when it is so
