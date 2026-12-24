@@ -26,9 +26,10 @@ test('\\gset keeps an answer for the next statement', async () => {
 });
 
 for (const n of [1, 2, 3])
-    test(`crash ${n}: PostgreSQL in WebAssembly says the same as the one on a server`, async () => {
+    test(`crash ${n}: PostgreSQL in WebAssembly says the same as the one on a server`, async (t) => {
         const recording = Object.fromEntries(TABLES.map((t) => [t, read(`web/recordings/crash${n}/${t}.copy`)])) as Recording;
-        await using db = await PGlite.create();
+        const db = await PGlite.create();
+        t.after(() => db.close());
         await load(db, `crash${n}`, sql, recording, () => {});
         const ask = async (text: string): Promise<Answer[]> =>
             (await db.exec(text, { rowMode: 'array' })).map((r) => ({ fields: r.fields.map((f) => f.name), rows: r.rows as unknown as unknown[][] }));

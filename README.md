@@ -107,7 +107,7 @@ PGOPTIONS="-c search_path=crash,riscv" psql -f questions/crash.sql
 `programs/lander.elf` is the Mars lander of [escapement](https://github.com/Tz-Ray/escapement). The words at `0x87000000` tell it which
 landing to fly. Other programs for RV32IMAC work if they run on QEMU's `virt` board without an operating system.
 
-The page needs Node.js 24 as well:
+The page needs Node.js 22.18 or later as well:
 
 ```sh
 cd web

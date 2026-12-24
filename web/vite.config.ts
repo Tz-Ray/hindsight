@@ -10,8 +10,9 @@ function recordings(): Plugin {
         name: 'recordings',
         async generateBundle() {
             // An empty database takes PostgreSQL longer to make than to unpack.
-            await using db = await PGlite.create();
+            const db = await PGlite.create();
             this.emitFile({ type: 'asset', fileName: 'empty.bin', source: new Uint8Array(await (await db.dumpDataDir('gzip')).arrayBuffer()) });
+            await db.close();
             for (const crash of ['crash1', 'crash2', 'crash3']) {
                 const tables = Object.fromEntries(TABLES.map((t) => [t, readFileSync(new URL(`recordings/${crash}/${t}.copy`, import.meta.url), 'utf8')]));
                 this.emitFile({ type: 'asset', fileName: `${crash}.bin`, source: gzipSync(JSON.stringify(tables), { level: 9 }) });
