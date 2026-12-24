@@ -12,7 +12,7 @@ crashes somewhere else. This is what [questions/crash.sql](questions/crash.sql) 
                  |     1 | esc_context+252    | (from outside)                   | 00000111 -> 00001111
  esc_context+252 | 15700 | resume+118         | lw t6, 124(a0)                   | a0 = 0x80007570 -> t6 = 0x0000000f from esc_context+252
  t6              | 15743 | trap+110           | sw t6, 124(a0)                   | a0 = 0x80007570, t6 = 0x0000000f -> esc_context+252 = 0x0000000f
- esc_context+254 | 16052 | resume+118         | lw t6, 124(a0)                   | a0 = 0x80007570 -> t6 = 0x0000000f from esc_context+252
+ esc_context+252 | 16052 | resume+118         | lw t6, 124(a0)                   | a0 = 0x80007570 -> t6 = 0x0000000f from esc_context+252
  t6              | 16098 | trap+110           | sw t6, 124(a0)                   | a0 = 0x80007570, t6 = 0x0000000f -> esc_context+252 = 0x0000000f
  esc_context+252 | 16418 | resume+118         | lw t6, 124(a0)                   | a0 = 0x80007570 -> t6 = 0x0000000f from esc_context+252
  t6              | 16435 | run_supervisor+148 | beq a5, t6, run_supervisor+286   | a5 = 0x00000003, t6 = 0x0000000f -> goes on

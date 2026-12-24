@@ -129,8 +129,8 @@ begin
         select distinct on (f.source) f.source, steps + 1, f.t, f.via, f.place
         from reached r join flow f on f.t = r.t
         where r.distance = steps and f.source >= cause and (decisions or f.via <> 'path')
-        -- A value explains more than a decision.
-        order by f.source, f.via = 'path', f.t desc
+        -- A value explains more than a decision. Of the bytes of a word, the first one stands for all.
+        order by f.source, f.via = 'path', f.t desc, f.place, f.via
         on conflict do nothing;
         exit when not found;
         steps := steps + 1;

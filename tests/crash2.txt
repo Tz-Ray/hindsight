@@ -3,7 +3,7 @@ esc_context+545|22776|resume+44|lw s0, 32(a0)|a0 = 0x800076f0 -> s0 = 0x8000ac00
 s0|22822|trap+36|sw s0, 32(a0)|a0 = 0x800076f0, s0 = 0x8000ac00 -> esc_context+544 = 0x8000ac00
 esc_context+544|23191|resume+44|lw s0, 32(a0)|a0 = 0x800076f0 -> s0 = 0x8000ac00 from esc_context+544
 s0|23294|trap+36|sw s0, 32(a0)|a0 = 0x800076f0, s0 = 0x8000ac00 -> esc_context+544 = 0x8000ac00
-esc_context+545|23730|resume+44|lw s0, 32(a0)|a0 = 0x800076f0 -> s0 = 0x8000ac00 from esc_context+544
+esc_context+544|23730|resume+44|lw s0, 32(a0)|a0 = 0x800076f0 -> s0 = 0x8000ac00 from esc_context+544
 s0|23775|trap+36|sw s0, 32(a0)|a0 = 0x800076f0, s0 = 0x8000ac00 -> esc_context+544 = 0x8000ac00
 esc_context+544|24084|resume+44|lw s0, 32(a0)|a0 = 0x800076f0 -> s0 = 0x8000ac00 from esc_context+544
 s0|24116|run_guidance+222|lw a3, 152(s0)|s0 = 0x8000ac00 -> load access fault at outside+152
