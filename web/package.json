@@ -1,0 +1,24 @@
+{
+  "name": "hindsight-page",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Ask PostgreSQL why a spacecraft crashed, with the database inside the page",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "record": "./record.sh",
+    "test": "node --test \"test/*.test.ts\"",
+    "build": "tsc && vite build"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}

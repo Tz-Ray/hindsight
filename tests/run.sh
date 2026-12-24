@@ -50,6 +50,9 @@ for n in 1 2 3; do
     expect "crash $n: nothing is wrong with the recording" 0 "$(ask "crash$n" "select sum(wrong) from checked")"
 done
 
+lines=$(run crash1 questions/flip.sql | wc -l)
+expect "questions/flip.sql has an answer" yes "$( ((lines > 0)) && echo yes || echo no)"
+
 expect "this program never reads memory that nobody has written" "" "$(run undisturbed questions/unset.sql)"
 
 for question in time shared depth waste; do

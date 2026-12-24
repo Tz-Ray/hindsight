@@ -1,5 +1,7 @@
 # hindsight
 
+**[Ask a crash why it happened, in the browser](https://tz-ray.github.io/hindsight/)**
+
 A debugger in SQL. It records everything a program does, instruction by instruction, puts it into PostgreSQL, and then every question
 about the program is a query.
 
@@ -29,6 +31,11 @@ saves it a few times as it switches between tasks. Then a loop over the tasks co
 
 No wrong value ever got into the address of that last load: `s1` is what it has to be in round 10. That there was a round 10 is
 what went wrong. So the recording also knows for each instruction *which decision led there*, and a chain of causes can go through both.
+
+[![The page: what ran when, the chain of causes from the flipped bit to the crash, and all registers at one moment](docs/images/page.jpg)](https://tz-ray.github.io/hindsight/)
+
+[The page](https://tz-ray.github.io/hindsight/) has three such crashes. PostgreSQL itself runs in it, with the same SQL as here, so one can go
+to any moment, see where each value came from, and ask whatever one likes.
 
 ## Is the recording right?
 
@@ -81,7 +88,7 @@ That is some thousand instructions a second.
 | `story`, `listing` | what happened, and the program, in readable form |
 | `turn` | which task ran when |
 
-And [questions](questions) has some to start with: what the processor [spends its time on](questions/time.sql), what
+And [questions](questions) has some to start with: what a flipped bit [has changed](questions/flip.sql), what the processor [spends its time on](questions/time.sql), what
 [tasks share](questions/shared.sql), [how deep their stacks get](questions/depth.sql), who
 [reads memory that nobody has written](questions/unset.sql), and which [work was for nothing](questions/waste.sql).
 
@@ -100,6 +107,15 @@ PGOPTIONS="-c search_path=crash,riscv" psql -f questions/crash.sql
 `programs/lander.elf` is the Mars lander of [escapement](https://github.com/Tz-Ray/escapement). The words at `0x87000000` tell it which
 landing to fly. Other programs for RV32IMAC work if they run on QEMU's `virt` board without an operating system.
 
+The page needs Node.js 24 as well:
+
+```sh
+cd web
+npm ci
+npm run record   # the three crashes
+npm run build    # into web/dist, for any web server
+```
+
 ## Limits
 
 - **Short recordings.** A millisecond of this program is 16 000 instructions, or about 10 MB with all tables and indexes. So one records the
@@ -117,4 +133,4 @@ dependence" (2007).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The page contains [PGlite](https://pglite.dev), which is PostgreSQL for browsers, under the Apache License 2.0.
