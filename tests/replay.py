@@ -1,9 +1,11 @@
 """What depends on a moment? Goes through a recording once, from front to back, and keeps a set of the places that hold a value
-computed from it. That is another way than effects() in SQL, which searches a table of reads, and has to lead to the same moments.
+computed from it. That is another way than effects() and changes() in SQL, which search a table of reads, and has to lead to the
+same moments, and to the same places that they wrote.
 
     replay.py DIRECTORY MOMENT...
 
-For each moment prints two lines, first with values only and then also with decisions: moment|decisions|how many|md5 of the list
+For each moment prints two lines, first with values only and then also with decisions:
+moment|decisions|how many moments|md5 of the list|how many places|md5 of the list
 """
 
 import collections
@@ -45,7 +47,7 @@ def needs(op, imm, old, bytes_, wrote):
 
 
 def replay(moments, start, decisions):
-    held, decided, found = set(), set(), []  # places, moments that decided something, and all moments
+    held, decided, found, written = set(), set(), [], []  # places, moments that decided something, all moments, and what they wrote
     for t, inputs, outputs in moments:
         if t < start:
             continue
@@ -61,7 +63,8 @@ def replay(moments, start, decisions):
             decided.add(t)
         for output, (places, _) in outputs.items():
             (held.update if output in touched else held.difference_update)(places)
-    return found
+        written += [f"{t}:{place}" for place in sorted(set().union(*(places for output, (places, _) in outputs.items() if output in touched)))]
+    return found, written
 
 
 def read(directory):
@@ -93,12 +96,15 @@ def read(directory):
     return [(t, *moments[t]) for t in sorted(moments)]
 
 
+def digest(items):
+    return f"{len(items)}|{hashlib.md5(','.join(map(str, items)).encode()).hexdigest()}"
+
+
 def main():
     moments = read(sys.argv[1])
     for start in map(int, sys.argv[2:]):
         for decisions in (False, True):
-            found = replay(moments, start, decisions)
-            print(start, str(decisions).lower(), len(found), hashlib.md5(",".join(map(str, found)).encode()).hexdigest(), sep="|")
+            print(start, str(decisions).lower(), *map(digest, replay(moments, start, decisions)), sep="|")
 
 
 main()

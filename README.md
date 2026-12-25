@@ -90,6 +90,7 @@ That is some thousand instructions a second.
 | `registers(t)`, `word_at(address, t)`, `state(t)` | what was where at any moment, and since when |
 | `chain(cause, effect)` | the shortest way from one to the other |
 | `causes(t)`, `effects(t, until)` | everything on which a moment depends, and everything that depends on it |
+| `changes(t, until)` | every value that depends on it, and where it was written |
 | `story`, `listing` | what happened, and the program, in readable form |
 | `turn` | which task ran when |
 

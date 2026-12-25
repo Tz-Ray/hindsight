@@ -112,15 +112,28 @@ create function causes(at bigint, since bigint default 1, decisions boolean defa
     select distinct t from cause;
 end;
 
--- Everything that depends on moment `at`, up to moment `until`
-create function effects(at bigint, until bigint, decisions boolean default true) returns table (t bigint) stable language sql begin atomic
+-- What depends on moment `at`, up to moment `until`: other moments, and for which of the places that each of them writes. As in `flow`,
+-- null stands for all of them, and 0 for where the program goes on.
+create function reached_from(at bigint, until bigint, decisions boolean default true) returns table (t bigint, goes_to int8range)
+stable language sql begin atomic
     with recursive effect(t, goes_to) as (
         select $1, null::int8range
         union
         select f.t, f.goes_to from effect e join flow f on f.source = e.t
         where f.t <= $2 and ($3 or f.via <> 'path') and f.goes_to is distinct from 'empty' and coalesce(e.goes_to @> f.place, true)
     )
-    select distinct t from effect;
+    select t, goes_to from effect;
+end;
+
+-- Every moment that depends on moment `at`
+create function effects(at bigint, until bigint, decisions boolean default true) returns table (t bigint) stable language sql begin atomic
+    select distinct t from reached_from($1, $2, $3);
+end;
+
+-- Every value that depends on moment `at`, and where it was written. The same moments can write others that do not, and those are not here.
+create function changes(at bigint, until bigint, decisions boolean default true) returns table (t bigint, place bigint, value bigint)
+stable language sql begin atomic
+    select distinct w.t, w.place, w.value from reached_from($1, $2, $3) r join written w on w.t = r.t and coalesce(r.goes_to @> w.place, true);
 end;
 
 -- How did `cause` lead to `effect`? The shortest chain from one to the other, in the order in which it happened. A step in it

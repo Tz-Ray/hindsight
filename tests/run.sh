@@ -2,7 +2,7 @@
 # Everything that can be tested with a database: tests/run.sh
 # Needs PostgreSQL 16 or later, found with the variables that psql knows, Python 3, and
 # `cargo build --release --workspace --examples --bins`.
-# It replaces the schemas "undisturbed", "crash1" to "crash3", "swapped", "tampered", and those with the names of tests/programs.
+# It replaces the schemas "undisturbed", "crash1" to "crash3", "swapped", "flipped", "tampered", and those with the names of tests/programs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -27,18 +27,25 @@ record() { # NAME OPTIONS
     target/release/record programs/lander.elf --set 0x87000000=1 --set 0x87000008=1 "${@:2}" --out "$work/$1" 2>/dev/null
     sql/load.sh "$work/$1" "$1"
 }
+small() { # NAME PROGRAM OPTIONS: one of tests/programs
+    target/release/record "tests/programs/$2.elf" "${@:3}" --out "$work/$1" 2>/dev/null
+    sql/load.sh "$work/$1" "$1"
+}
 tamper() { # WHO_NOTICES TABLE CHANGE: a program in awk that changes the first row of traps/TABLE.copy that it likes
     rm -rf "$work/tampered" && cp -R "$work/traps" "$work/tampered"
     awk -F '\t' -v OFS='\t' "!done && $3 { done = 1 } { print }" "$work/traps/$2.copy" >"$work/tampered/$2.copy"
     sql/load.sh "$work/tampered" tampered
     expect "another $2: that is noticed by the check of $1" t "$(ask tampered "select wrong > 0 from checked where what = '$1'")"
 }
-follow() { # SCHEMA MOMENT...: does effects() find the same as a program that goes through the recording?
+follow() { # SCHEMA MOMENT...: do effects() and changes() find the same as a program that goes through the recording?
     local starts="${*:2}"
     expect "$1: what depends on moment ${starts// /, } is the same in a replay" "$(python3 tests/replay.py "$work/$1" "${@:2}")" \
-        "$(ask "$1" "select start, decisions, count(*), md5(string_agg(t::text, ',' order by t))
-                     from unnest(array[${starts// /,}]) with ordinality s(start, n), (values (false), (true)) d(decisions),
-                          effects(start, (select max(t) from step), decisions) group by n, start, decisions order by n, decisions" | sed 's/|f|/|false|/;s/|t|/|true|/')"
+        "$(ask "$1" "select start, decisions::text, e.*, c.*
+                     from unnest(array[${starts// /,}]) with ordinality s(start, n) cross join (values (false), (true)) d(decisions)
+                          cross join (select max(t) as last from step) l
+                          cross join lateral (select count(*), md5(coalesce(string_agg(t::text, ',' order by t), '')) from effects(start, last, decisions)) e
+                          cross join lateral (select count(*), md5(coalesce(string_agg(t || ':' || place, ',' order by t, place), '')) from changes(start, last, decisions)) c
+                     order by n, decisions")"
 }
 
 record undisturbed --for 12
@@ -96,8 +103,7 @@ expect "a control register was last written by the latest trap" 0 \
 
 # Small programs, about what the lander does not do
 for name in devices nohandler traps values; do
-    target/release/record "tests/programs/$name.elf" --out "$work/$name" 2>/dev/null
-    sql/load.sh "$work/$name" "$name"
+    small "$name" "$name"
     expect "$name: nothing is wrong with the recording" 0 "$(ask "$name" "select sum(wrong) from checked")"
     expect "$name: the computer in one query does the same" "$(ask "$name" "select greatest((select max(t) from step), (select max(t) from trap))")|0" "$(agree "$name")"
 done
@@ -122,6 +128,9 @@ expect "sc.w without lr.w stores nothing" "|$(at take)" \
 for what in swap exchange add call; do
     expect "$what: the old value does not depend on the new one" 0 "$(ask values "select count(*) from chain($(at $what -1), $(at $what 1), false)")"
 done
+
+small flipped values --flip "word:1@$(ask values "select ns / 1e6 from step where t = $(at exchange)")"
+expect "questions/flip.sql counts only what was computed from the bit, and not all that an instruction wrote" "word|1|$(at exchange)" "$(run flipped questions/flip.sql)"
 
 # One number of a recording changes, and everything is loaded again. Each part of the check finds what no other can.
 # shellcheck disable=SC2016 # $3 is for awk.
