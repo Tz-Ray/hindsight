@@ -85,7 +85,8 @@ fn a_time_has_an_end() {
     for time in ["inf", "nan", "-1", "1e300"] {
         record("time", LANDER, &format!("--for {time}")).refused("is not a time in milliseconds");
     }
-    let r = record("long", "tests/programs/values.elf", "--from 0.0001 --for 18000000000000");
+    // The end would be at more nanoseconds than 64 bits can count.
+    let r = record("long", "tests/programs/traps.elf", "--from 0.1 --for 18446744073709.54");
     assert!(r.said.contains("Exit(0)"), "{}", r.said);
 }
 
