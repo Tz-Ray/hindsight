@@ -111,7 +111,7 @@ create table if not exists riscv.control_name (number smallint primary key, name
 insert into riscv.control_name values
     (768, 'mstatus', 0), (772, 'mie', 2184), (773, 'mtvec', 4294967292), (774, 'mcounteren', 7), (262, 'scounteren', 7),
     (832, 'mscratch', 4294967295), (833, 'mepc', 4294967294), (834, 'mcause', 4294967295), (835, 'mtval', 4294967295),
-    (770, 'medeleg', 0), (771, 'mideleg', 0),
+    (770, 'medeleg', 0), (771, 'mideleg', 0), (384, 'satp', 0),
     (3072, 'cycle', 0), (3073, 'time', 0), (3074, 'instret', 0), (3200, 'cycleh', 0), (3201, 'timeh', 0), (3202, 'instreth', 0),
     (3857, 'mvendorid', 0), (3858, 'marchid', 0), (3859, 'mimpid', 0), (3860, 'mhartid', 0), (769, 'misa', 0), (836, 'mip', 0)
 on conflict do nothing;

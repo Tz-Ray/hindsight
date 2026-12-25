@@ -47,7 +47,7 @@ create table trap (
     from_kernel smallint not null
 );
 
--- Control registers, whenever one has changed: by an instruction, a trap, or the return from one.
+-- Control registers, whenever one was written: by an instruction, a trap, or the return from one. Also if it stayed the same.
 create table control (t bigint not null, number smallint not null, value bigint);
 
 -- Bytes that somebody changed from outside
