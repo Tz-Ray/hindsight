@@ -27,8 +27,8 @@ pub enum Stop {
     Exit(u32),
     /// It waits for an interrupt, and there will never be one.
     Idle,
-    /// It used an address where nothing is.
-    Unmapped(u32),
+    /// The handler for exceptions, at this address, cannot run: its first instruction is one itself, and leads to it again.
+    NoHandler(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,8 +311,10 @@ impl Machine {
                 if !e.counted && !(self.like_qemu && e.cause != Cause::FetchFault && self.alone(self.registers.pc)) {
                     self.instructions -= 1;
                 }
+                let (pc, machine) = (self.registers.pc, self.registers.machine_mode);
                 self.trap(e.cause as u32, e.value);
-                None
+                // Nothing that could make the instruction succeed has changed, so this would go on forever.
+                (machine && self.registers.pc == pc).then_some(Stop::NoHandler(pc))
             }
             Break::Stop(stop) => Some(stop),
         }
@@ -595,7 +597,10 @@ impl Machine {
             _ => {
                 self.aligned(a, if self.like_qemu { Cause::LoadMisaligned } else { Cause::StoreMisaligned })?;
                 self.may_change(pc, a)?;
-                let old = self.read::<4, W>(a, watch)?;
+                let old = match self.read::<4, W>(a, watch) {
+                    Err(Trouble) if self.bus.ram(a, 4).is_none() => return Err(self.raise(Cause::StoreFault, a, false)),
+                    old => old?,
+                };
                 let new = match i.op {
                     Op::AmoSwap => b,
                     Op::AmoAdd => old.wrapping_add(b),
@@ -679,7 +684,7 @@ impl Machine {
             return Ok(value);
         }
         let now = self.nanoseconds();
-        self.bus.device_read(address, now).ok_or_else(|| self.stop(Stop::Unmapped(address)))
+        self.bus.device_read(address, now).ok_or_else(|| self.raise(Cause::LoadFault, address, false))
     }
 
     #[inline(always)]
@@ -698,7 +703,7 @@ impl Machine {
         }
         let now = self.nanoseconds();
         match self.bus.device_write(address, value, now) {
-            None => Err(self.stop(Stop::Unmapped(address))),
+            None => Err(self.raise(Cause::StoreFault, address, false)),
             Some(Some(status)) => Err(self.stop(Stop::Exit(status))),
             Some(None) => {
                 self.look = true;
