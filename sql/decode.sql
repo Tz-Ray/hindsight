@@ -30,7 +30,7 @@ immutable parallel safe language sql begin atomic
         f.op
     from (select bits(word, 14, 12)::int + 1 as three, bits(word, 31, 25) as seven, bits(word, 31, 27) as five) p
     cross join lateral (
-        select kind, coalesce(op, 'illegal') as op from (values
+        select case when op is null then 'illegal' else kind end as kind, coalesce(op, 'illegal') as op from (values
             (55, 'upper', 'lui'),
             (23, 'upper', 'auipc'),
             (111, 'jal', 'jal'),
@@ -61,7 +61,8 @@ end;
 create or replace function riscv.decode_short(word bigint)
 returns table (length smallint, rd smallint, rs1 smallint, rs2 smallint, imm bigint, op text)
 immutable parallel safe language sql begin atomic
-    select 2::smallint, nullif(f.rd, 0)::smallint, f.rs1::smallint, f.rs2::smallint, f.imm, coalesce(f.op, 'illegal')
+    select 2::smallint, case when f.op is not null then nullif(f.rd, 0) end::smallint, case when f.op is not null then f.rs1 end::smallint,
+           case when f.op is not null then f.rs2 end::smallint, case when f.op is not null then f.imm end, coalesce(f.op, 'illegal')
     from (select bits(word, 11, 7) as r, 8 + bits(word, 9, 7) as r1, 8 + bits(word, 4, 2) as r2, bits(word, 6, 2) as r3,
                  extend(bits(word, 12, 12, 5) | bits(word, 6, 2), 6) as small,
                  extend(bits(word, 12, 12, 11) | bits(word, 11, 11, 4) | bits(word, 10, 9, 8) | bits(word, 8, 8, 10) | bits(word, 7, 7, 6)
