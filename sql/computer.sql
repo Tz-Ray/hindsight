@@ -2,7 +2,9 @@
 -- registers as they were before the first instruction. What it does can then be compared with the recording.
 --
 -- A row is the whole computer: registers, memory, control registers, clock. The recursive part turns it into the next one.
--- Enough of a computer for a real-time kernel: user mode, memory protection, a clock with an alarm, and interrupts.
+-- Enough of a computer for a real-time kernel: user mode, memory protection, a clock with an alarm, and interrupts. Its devices are
+-- that clock, the software interrupt, the switch, and a UART that can always send and never receives. There is no interrupt
+-- controller, and a program that asks one gets 0.
 
 -- Every place where an instruction could begin
 create table code (pc bigint primary key, word bigint not null, length smallint not null, rd smallint, rs1 smallint, rs2 smallint, imm bigint, op text not null);
@@ -14,7 +16,8 @@ create function read_code() returns void language sql begin atomic
          join lateral (select sum(value::bigint << 8 * (address - m.address)::int)::bigint as word from start_memory
                        where address >= m.address and address < m.address + 4) w on true
          cross join lateral decode(w.word) d
-    where m.address % 2 = 0 and m.address between (select min(pc) from instruction) and (select max(pc) from instruction);
+         cross join (select min(pc) as first, max(pc) as last from instruction where pc in (select address from start_memory)) program
+    where m.address % 2 = 0 and m.address between program.first and program.last;
 end;
 select read_code();
 analyze code;
@@ -102,7 +105,8 @@ with recursive computer as (
            case when i.op = 'mret' then allowed(m.config, m.area, 2) else m.may_write end,
            case when i.op = 'mret' then allowed(m.config, m.area, 4) else m.may_run end,
            case when at.address = 33554432 and d.stored is not null then d.stored & 1 = 1 else m.software end,
-           case when alarm.compare is not null then alarm.compare <= now.after / 100 else now.rings end,
+           -- From 2^63 on, the time of the alarm is negative here, and will never come.
+           case when alarm.compare is not null then alarm.compare between 0 and now.after / 100 else now.rings end,
            coalesce(alarm.compare, m.compare),
            case when alarm.compare is not null then case when alarm.compare > now.after / 100 and alarm.compare < 1::bigint << 56
                                                          then now.after + (alarm.compare - now.after / 100) * 100 end
@@ -118,19 +122,25 @@ with recursive computer as (
                     case when pending & m.enabled <> 0 and (not m.kernel or m.status & 8 <> 0)
                          then 2147483648 + case when pending & m.enabled & 8 <> 0 then 3 else 7 end end as interrupt
              from (select case when m.software then 8 else 0 end::bigint | case when clock.rings then 128 else 0 end as pending) p offset 0) now
-         left join code i on i.pc = m.pc and now.interrupt is null
+         -- What may not be fetched is no instruction.
+         left join code i on i.pc = m.pc and now.interrupt is null and (m.kernel or m.may_run @> int8range(m.pc, m.pc + i.length))
          cross join lateral (select m.x[i.rs1 + 1] as a, m.x[i.rs2 + 1] as b offset 0) r
          cross join lateral (select riscv.address(i.op, i.imm, r.a) as address, bytes(i.op) as bytes, i.op ~ '^(l[bhw]|lr|amo)' as loads, i.op ~ '^(s[bhw]$|sc|amo)' as stores offset 0) at
+         cross join lateral (
+             select m.pc between 2147483648 and 2147483648 + length(m.memory) - 2 or m.pc between 2264924160 and 2264928254 as code,
+                    at.address between 2147483648 and 2147483648 + length(m.memory) - at.bytes or at.address between 2264924160 and 2264928256 - at.bytes
+                    or at.address in (1048576, 33554432, 33570816, 33570820, 33603576, 33603580)
+                    or at.address between 201326592 and 203423748 or at.address between 268435456 and 268435463 as data offset 0) there
          cross join lateral (
              select cause, case cause when 1 then m.pc when 2 then i.word when 3 then m.pc when 5 then at.address when 7 then at.address else 0 end as about
              from (select case
                  when now.interrupt is not null then now.interrupt
-                 when not m.kernel and not m.may_run @> int8range(m.pc, m.pc + i.length) then 1
+                 when i.op is null and not (there.code and (m.kernel or m.may_run @> int8range(m.pc, m.pc + 4))) then 1
                  when i.op = 'illegal' or not m.kernel and (i.op in ('mret', 'wfi', 'sfencevma') or i.op like 'csr%') then 2
                  when i.op = 'ebreak' then 3
                  when i.op = 'ecall' then case when m.kernel then 11 else 8 end
-                 when not m.kernel and at.loads and not m.may_read @> int8range(at.address, at.address + at.bytes) then 5
-                 when not m.kernel and at.stores and not m.may_write @> int8range(at.address, at.address + at.bytes) then 7
+                 when at.loads and not at.stores and (not there.data or not m.kernel and not m.may_read @> int8range(at.address, at.address + at.bytes)) then 5
+                 when at.stores and (not there.data or not m.kernel and not m.may_write @> int8range(at.address, at.address + at.bytes)) then 7
                  end::bigint as cause) x offset 0) trap
          cross join lateral (
              select case
@@ -139,8 +149,9 @@ with recursive computer as (
                                                                   where n.address >= at.address and n.address < at.address + at.bytes)
                  when at.loads and at.address >= 2147483648 then riscv.number(m.memory, (at.address - 2147483648)::int, at.bytes)
                  when at.loads then case at.address
-                     when 33554432 then m.software::int when 33570816 then m.compare & 4294967295 when 33570820 then m.compare >> 32
-                     when 33603576 then now.after / 100 & 4294967295 when 33603580 then now.after / 100 >> 32 else 0 end
+                     when 33554432 then m.software::int when 33570816 then m.compare & 4294967295 when 33570820 then m.compare >> 32 & 4294967295
+                     when 33603576 then now.after / 100 & 4294967295 when 33603580 then now.after / 100 >> 32
+                     when 268435461 then 96 else 0 end
                  when i.op = 'mret' then m.epc
                  when i.op like 'csr%' then case i.imm
                      when 768 then m.status when 769 then 1075056901 when 772 then m.enabled when 773 then m.vector when 832 then m.scratch
@@ -158,7 +169,7 @@ with recursive computer as (
              select case when d.stored is not null then case at.address
                  when 33570816 then (m.compare >> 32 << 32) | d.stored
                  when 33570820 then (m.compare & 4294967295) | (d.stored << 32) end end as compare offset 0) alarm
-    where m.t < moments and (i.op is not null or now.interrupt is not null)
+    where m.t < moments and (i.op is not null or trap.cause is not null)
 )
 select t, was_ns, was_pc, a, b, result, address, loaded, stored, cause from computer where t > 0;
 end;
