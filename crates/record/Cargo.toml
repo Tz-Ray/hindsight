@@ -4,6 +4,7 @@ description = "Runs a RISC-V program and writes down everything it does, as tabl
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]

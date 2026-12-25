@@ -4,6 +4,7 @@ description = "A RISC-V machine (RV32IMAC, machine and user mode, memory protect
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 publish.workspace = true
 
 [lints]

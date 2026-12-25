@@ -27,6 +27,11 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --release -- --deny warnings
       - run: cargo test --workspace --release
+      - name: The oldest Rust that Cargo.toml allows
+        run: |
+          oldest=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          rustup toolchain install "$oldest" --profile minimal
+          cargo "+$oldest" check --workspace --locked
 
   database:
     runs-on: ubuntu-24.04
@@ -61,6 +66,8 @@ jobs:
         working-directory: web
       - run: npm run build
         working-directory: web
+      - run: npm run test:page # in the runner's Chrome
+        working-directory: web
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with: { path: web/dist }
 
@@ -93,6 +100,6 @@ jobs:
           tar xzf actionlint.tgz actionlint
           tar xzf gitleaks.tgz gitleaks
       - run: actionlint
-      - run: shellcheck sql/*.sh tests/*.sh web/*.sh # comes with the runner
+      - run: shellcheck sql/*.sh tests/*.sh tests/programs/*.sh web/*.sh # comes with the runner
       - name: Look for secrets in the whole history
         run: gitleaks git --redact --verbose .
