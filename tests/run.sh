@@ -102,21 +102,39 @@ expect "a control register was last written by the latest trap" 0 \
     "$(ask crash1 "select count(*) from flow f where via = 'control' and place = 834 and source < (select max(t) from trap where t < f.t)")"
 
 # Small programs, about what the lander does not do
-for name in devices nohandler traps values; do
+for name in devices jumps nohandler traps values; do
     small "$name" "$name"
     expect "$name: nothing is wrong with the recording" 0 "$(ask "$name" "select sum(wrong) from checked")"
     expect "$name: the computer in one query does the same" "$(ask "$name" "select greatest((select max(t) from step), (select max(t) from trap))")|0" "$(agree "$name")"
 done
 at() { ask values "select min(t) + ${2:-0} from step where pc = (select address from symbol where name = '$1')"; }
+origin() { ask jumps "select o.via, s.at, s.text, s.what from (select t from trap order by t offset $1 - 1 limit 1) crash cross join lateral origin(crash.t) o
+                      join story s on s.t = o.t order by o.t"; }
 
 expect "a pointer to nowhere is explained" "|9|_start+30|addi a0, zero, 0| -> a0 = 0x00000000
 a0|12|_start+40|lw a1, 8(a0)|a0 = 0x00000000 -> load access fault at 0x00000008" "$(run traps questions/crash.sql)"
+expect "a pointer to a routine that is null is explained, with who made it so" "|14|reset+8|sw zero, 0(t0)|t0 = 0x80001000 -> callback = 0x00000000
+callback|16|_start+44|lw a1, 0(s0)|s0 = 0x80001000 -> a1 = 0x00000000 from callback
+a1|17|_start+46|jalr ra, 0(a1)|a1 = 0x00000000 -> ra = 0x80000030
+decided by that|18|0x00000000|illegal| -> instruction access fault at 0x00000000" "$(run jumps questions/crash.sql)"
+expect "a return address that was written over is explained, with who did it" "|careless+4|lui t2, 90000| -> t2 = 0x90000000
+t2|careless+12|sw t2, 0(t0)|t0 = 0x8000120c, t2 = 0x90000000 -> stack+508 = 0x90000000
+stack+508|careless+24|lw ra, 12(sp)|sp = 0x80001200 -> ra = 0x90000000 from stack+508
+ra|careless+28|jalr zero, 0(ra)|ra = 0x90000000
+decided by that|0x90000000|illegal| -> instruction access fault at 0x90000000" "$(origin 2)"
+expect "a word that is there to fail is explained, with the number that led there" "|third+8|addi a0, zero, 3| -> a0 = 0x00000003
+a0|below_two+2|bltu a0, t0, below_two+8|a0 = 0x00000003, t0 = 0x00000002 -> goes on
+decided by that|below_two+6|jal ra, failed| -> ra = 0x80000096
+decided by that|failed|illegal| -> illegal instruction, word 0x00000000" "$(origin 3)"
 expect "what is read from a device was not written by the program" "|1" \
     "$(ask devices "select source, count(*) from flow join step using (t) where pc = (select address from symbol where name = 'read') and via = 'memory' group by 1")"
 expect "questions/unset.sql finds memory that nobody has written" "nobody|unset|lw t5, 0(t0)|1" "$(run values questions/unset.sql)"
 
 # shellcheck disable=SC2046
 follow values $(ask values "select t from step")
+expect "origin() only names causes" "0|0" "$(for name in jumps values; do
+    ask "$name" "select sum((select count(*) from origin(s.t) o where o.t not in (select t from causes(s.t)))) from step s"
+done | paste -sd'|')"
 expect "causes(), effects() and chain() agree about any two moments" 0 "$(ask values "
     select count(*) from step a join step b on a.t < b.t, (values (false), (true)) d(decisions)
     where (a.t in (select causes(b.t, 1, decisions))) <> (b.t in (select effects(a.t, b.t, decisions)))

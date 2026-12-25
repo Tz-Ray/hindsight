@@ -89,6 +89,7 @@ That is some thousand instructions a second.
 |---|---|
 | `registers(t)`, `word_at(address, t)`, `state(t)` | what was where at any moment, and since when |
 | `chain(cause, effect)` | the shortest way from one to the other |
+| `origin(t)` | where the value came from with which moment `t` failed |
 | `causes(t)`, `effects(t, until)` | everything on which a moment depends, and everything that depends on it |
 | `changes(t, until)` | every value that depends on it, and where it was written |
 | `story`, `listing` | what happened, and the program, in readable form |
@@ -135,6 +136,8 @@ npm run build    # into web/dist, for any web server
   controller.
 - **Causes are those of this one run.** That an instruction depends on a branch is known from the program's structure. That something would
   have been different *without* a cause is not proven: to know that, record again without it and compare.
+- **Without a flipped bit, the answer is one way back from the crash.** Where two values were added or compared, it follows the older
+  one, because the other one often is only a constant. `causes(t)` has them all.
 - **Some causes are not followed:** that memory protection allows an access, that `sc.w` needs the `lr.w` before it, and what traps and
   `mret` take from `mstatus` and `mtvec`.
 - **No program that changes its own code**, and no flipped bits in the code while it is recorded.

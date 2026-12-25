@@ -169,3 +169,25 @@ begin
         select r.* into link from reached r where r.t = link.next and r.place = link.next_place;
     end loop;
 end $$;
+
+-- Where did the value come from with which moment `effect` failed? Goes back from there, one step at a time, for as long as there is
+-- something that the recording has seen. A wrong address was computed from other values. If the instruction itself is what failed, it
+-- was wrong to come there, so this is about what the last jump or branch went by.
+create function origin(effect bigint) returns table (t bigint, via text) stable language sql begin atomic
+    with recursive back(t, place, how) as (
+        select $1, case when (select cause not between 4 and 7 from trap where trap.t = $1) then 0 end::bigint, null::text
+        union all
+        select f.source, f.place, case f.via when 'path' then 'decided by that' else place_name(f.place) end
+        from back b cross join lateral (
+            select f.via, f.place, f.source from flow f
+            where f.t = b.t and f.goes_to is distinct from 'empty' and coalesce(f.goes_to @> b.place, true)
+              and (f.via <> 'path' or b.place = 0)
+              -- What was loaded or stored is what matters, and not where.
+              and (f.via <> 'a' or not exists (select from memory_step m where m.t = f.t))
+            -- Constants often are put into a register just before they are used. So of two registers, the older one says more. Of the
+            -- bytes of a word it is the one that was written last.
+            order by f.via = 'path', f.source = 0, case f.via when 'memory' then -f.source else f.source end, f.place limit 1) f
+        where f.source > 0
+    )
+    select t, lag(how) over (order by t) from back order by t;
+end;
