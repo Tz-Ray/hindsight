@@ -125,13 +125,43 @@ fn meeting_point(branch: u32, bus: &Bus) -> Option<u32> {
     let mut ends: HashSet<u32> = graph.iter().filter(|(_, next)| next.is_empty()).map(|(pc, _)| *pc).collect();
     let endless = ends.is_empty();
     if endless {
-        ends.extend(graph.iter().flat_map(|(pc, next)| next.iter().filter(move |to| *to <= pc)).min());
+        ends = rounds(&graph);
     }
     let way = way_to(branch, &ends, None, &graph)?;
     let candidates = &way[1..way.len() - usize::from(!endless)];
     let meet = candidates.iter().copied().find(|&without| way_to(branch, &ends, Some(without), &graph).is_none());
     // All ways can lead to the same end.
     meet.or_else(|| (ends.len() == 1).then(|| way[way.len() - 1]).filter(|end| *end != branch))
+}
+
+/// Where the rounds of the loops begin that nothing leaves. Other loops may come before them, and have an end.
+fn rounds(graph: &HashMap<u32, Vec<u32>>) -> HashSet<u32> {
+    let mut back: HashMap<u32, Vec<u32>> = HashMap::new();
+    for (&pc, next) in graph {
+        next.iter().for_each(|to| back.entry(*to).or_default().push(pc));
+    }
+    let mut targets: Vec<u32> = graph.iter().flat_map(|(pc, next)| next.iter().copied().filter(move |to| to <= pc)).collect();
+    targets.sort_unstable();
+    let (mut rounds, mut known) = (HashSet::new(), HashSet::new());
+    for start in targets {
+        if !known.contains(&start) {
+            let (ahead, behind) = (reach(start, graph), reach(start, &back));
+            if ahead.is_subset(&behind) {
+                rounds.insert(start);
+                known.extend(ahead);
+            }
+        }
+    }
+    rounds
+}
+
+/// Everything to which there is a way from `start`
+fn reach(start: u32, graph: &HashMap<u32, Vec<u32>>) -> HashSet<u32> {
+    let (mut found, mut queue) = (HashSet::from([start]), vec![start]);
+    while let Some(pc) = queue.pop() {
+        queue.extend(graph.get(&pc).into_iter().flatten().filter(|to| found.insert(**to)));
+    }
+    found
 }
 
 /// The shortest way from `start` to one of the ends, with at least one step, that does not touch `without`
@@ -208,6 +238,18 @@ mod tests {
         assert_eq!(meeting_point(RAM + 4, &m.bus), Some(RAM + 12));
         let m = machine(&[NOTHING, beq(-4_i32 as u32), NOTHING, jump(-12_i32 as u32)]);
         assert_eq!(meeting_point(RAM + 4, &m.bus), Some(RAM));
+    }
+
+    #[test]
+    fn a_loop_before_the_endless_one_has_an_end() {
+        let m = machine(&[NOTHING, beq(-4_i32 as u32), NOTHING, NOTHING, NOTHING, jump(-4_i32 as u32)]);
+        assert_eq!(meeting_point(RAM + 4, &m.bus), Some(RAM + 8));
+    }
+
+    #[test]
+    fn a_choice_of_two_endless_loops_never_meets() {
+        let m = machine(&[beq(12), NOTHING, jump(-4_i32 as u32), NOTHING, jump(-4_i32 as u32)]);
+        assert_eq!(meeting_point(RAM, &m.bus), None);
     }
 
     #[test]
