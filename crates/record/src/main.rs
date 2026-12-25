@@ -12,17 +12,23 @@ mod copy;
 mod path;
 
 use copy::Table;
-use machine::{Instruction, Machine, Op, RAM, Stop, decode, elf::Program};
+use machine::{Bus, Instruction, Machine, Op, RAM, Stop, decode, elf::Program};
 use path::Path;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 const NOTES: u32 = 0x8700_0000;
-/// Control registers that a trap or its handler can change, or that the state of a program depends on
-const CONTROL: [u32; 31] = [
+/// Control registers that keep what a program or a trap writes into them
+const CONTROL: [u32; 32] = [
     0x300, 0x304, 0x305, 0x306, 0x340, 0x341, 0x342, 0x343, 0x3a0, 0x3a1, 0x3a2, 0x3a3, 0x3b0, 0x3b1, 0x3b2, 0x3b3, 0x3b4, 0x3b5, 0x3b6, 0x3b7,
-    0x3b8, 0x3b9, 0x3ba, 0x3bb, 0x3bc, 0x3bd, 0x3be, 0x3bf, 0x302, 0x303, 0x106,
+    0x3b8, 0x3b9, 0x3ba, 0x3bb, 0x3bc, 0x3bd, 0x3be, 0x3bf, 0x302, 0x303, 0x106, 0x180,
 ];
+const MSTATUS: u32 = 0x300;
+const MEPC: u32 = 0x341;
+/// What every trap writes: mstatus, mepc, mcause, mtval
+const OF_TRAPS: [u32; 4] = [MSTATUS, MEPC, 0x342, 0x343];
+/// In mcause: the instruction could not even be fetched.
+const FETCH_FAULT: u32 = 1;
 
 struct Options {
     program: PathBuf,
@@ -46,7 +52,7 @@ fn number(text: &str) -> Result<u32, String> {
 /// Milliseconds, as nanoseconds
 fn time(text: &str) -> Result<u64, String> {
     match text.parse::<f64>() {
-        Ok(ms) if ms >= 0.0 => Ok((ms * 1e6).round() as u64),
+        Ok(ms) if ms >= 0.0 && ms * 1e6 < u64::MAX as f64 => Ok((ms * 1e6).round() as u64),
         _ => Err(format!("{text} is not a time in milliseconds")),
     }
 }
@@ -58,6 +64,17 @@ fn place(text: &str, program: &Program) -> Result<u32, String> {
         None => number(name).map_err(|_| format!("the program has no symbol {name}"))?,
     };
     Ok(start + number(offset)?)
+}
+
+fn no_memory(address: u32) -> String {
+    format!("there is no memory at {address:#x}")
+}
+
+fn ending(stop: Stop) -> String {
+    match stop {
+        Stop::NoHandler(address) => format!("something failed, and the handler at {address:#x} cannot run"),
+        _ => format!("{stop:?}"),
+    }
 }
 
 fn options() -> Result<(Options, Program), String> {
@@ -144,6 +161,8 @@ fn wide(value: u32) -> Option<i64> {
 
 struct Recorder {
     machine: Machine,
+    /// The memory as it was when the recording began
+    start: Bus,
     t: i64,
     instructions: BTreeMap<u32, (Instruction, u32)>,
     controls: [Option<u32>; CONTROL.len()],
@@ -160,14 +179,15 @@ impl Recorder {
             let kernel = i64::from(was_kernel);
             self.trap.row(&[Some(self.t), Some(ns), wide(trap.cause), wide(trap.pc), wide(trap.value), Some(kernel)]);
             self.path.trapped(self.t, trap.pc, self.machine.register(2), was_kernel);
-            self.controls_changed();
+            self.controls_written(&OF_TRAPS);
         }
     }
 
-    fn controls_changed(&mut self) {
+    /// Whoever reads one of them next has the value from here, also if it is the one that was there before.
+    fn controls_written(&mut self, written: &[u32]) {
         for (known, number) in self.controls.iter_mut().zip(CONTROL) {
             let now = self.machine.control_register(number);
-            if *known != now {
+            if *known != now || written.contains(&number) {
                 self.control.row(&[Some(self.t), wide(number), now.map(i64::from)]);
                 *known = now;
             }
@@ -190,22 +210,24 @@ impl Recorder {
         let word = m.bus.peek_word(pc);
         let i = decode(word);
         let word = if i.length == 2 { word & 0xffff } else { word };
-        if self.instructions.insert(pc, (i, word)).is_some_and(|(_, known)| known != word) {
-            return Err(format!("the program changes its own code at {pc:#x}, and the tables have no place for that"));
+        let at_the_start = self.start.peek_word(pc);
+        if word != if i.length == 2 { at_the_start & 0xffff } else { at_the_start } {
+            return Err(format!("the code at {pc:#x} is not what it was when the recording began, and the tables have no place for that"));
         }
+        self.instructions.insert(pc, (i, word));
         let (reads_a, reads_b) = sources(i.op);
-        let a = reads_a.then(|| m.register(usize::from(i.rs1)));
-        let b = reads_b.then(|| m.register(usize::from(i.rs2)));
+        let mut a = reads_a.then(|| m.register(usize::from(i.rs1)));
+        let mut b = reads_b.then(|| m.register(usize::from(i.rs2)));
         let access = access(i.op).map(|(size, loads, stores)| {
             let has_offset = !(i.op == Op::LrW || i.op == Op::ScW || (loads && stores));
             (a.unwrap_or(0).wrapping_add(if has_offset { i.imm as u32 } else { 0 }), size, loads, stores)
         });
         let before = access.and_then(|(at, size, ..)| m.bus.ram(at, size)).map(little);
-        let control = if i.op == Op::Mret { 0x341 } else { i.imm as u32 };
+        let control = if i.op == Op::Mret { MEPC } else { i.imm as u32 };
         let control = (is_control(i.op) || i.op == Op::Mret).then(|| m.control_register(control)).flatten();
 
         let stop = m.one();
-        let fine = m.log.as_ref().is_none_or(Vec::is_empty);
+        let failed = m.log.as_ref().and_then(|log| log.first()).map(|trap| trap.cause);
         // Also a result for x0 is kept somewhere.
         let result = m.register(usize::from(i.rd));
         let (mut address, mut loaded, mut stored) = (None, None, None);
@@ -215,33 +237,37 @@ impl Recorder {
             // Devices leave nothing to look at.
             loaded = loads.then(|| before.unwrap_or(result & mask));
             stored = stores.then(|| m.bus.ram(at, size).map_or(b.unwrap_or(0) & mask, little));
-            if i.op == Op::ScW && stored != b {
+            if i.op == Op::ScW && result != 0 {
                 stored = None;
             }
         } else if i.op == Op::Mret {
             loaded = control;
         } else if is_control(i.op) {
-            // Clocks go on while they are read.
-            loaded = if i.rd < 32 { Some(result) } else { control };
-            let writes = matches!(i.op, Op::Csrrw | Op::Csrrwi) || i.rs1 != 0;
+            let replaces = matches!(i.op, Op::Csrrw | Op::Csrrwi);
+            // Clocks go on while they are read. What is only replaced is not read.
+            loaded = if i.rd < 32 { Some(result) } else { control.filter(|_| !replaces) };
+            let writes = replaces || i.rs1 != 0;
             stored = writes.then(|| m.control_register(i.imm as u32)).flatten();
         }
-        if !fine {
+        if failed.is_some() {
             (loaded, stored) = (None, None);
         }
-        let result = (fine && i.rd != 0 && i.rd < 32 && writes_register(i.op)).then_some(result);
+        if failed == Some(FETCH_FAULT) {
+            (a, b, address) = (None, None, None);
+        }
+        let result = (failed.is_none() && i.rd != 0 && i.rd < 32 && writes_register(i.op)).then_some(result);
         let cells = [a, b, result, address, loaded, stored].map(|v| v.map(i64::from));
         self.step.row(&[Some(self.t), Some(ns as i64), wide(pc), cells[0], cells[1], cells[2], cells[3], cells[4], cells[5], because]);
-        if !fine {
+        if failed.is_some() {
             self.traps(ns as i64, kernel);
         } else if i.op == Op::Mret {
             let m = &self.machine;
             self.path.resumed(self.t, m.pc(), m.register(2), m.in_machine_mode());
-            self.controls_changed();
+            self.controls_written(&[MSTATUS]);
         } else {
             self.path.executed(self.t, pc, i, self.machine.pc(), &self.machine.bus);
             if is_control(i.op) {
-                self.controls_changed();
+                self.controls_written(stored.map(|_| i.imm as u32).as_slice());
             }
         }
         self.t += 1;
@@ -252,7 +278,7 @@ impl Recorder {
         let read = |m: &Machine| m.bus.ram(address, 1).map(|b| i64::from(b[0]));
         let before = read(&self.machine);
         if !self.machine.flip(address, bit) {
-            return Err(format!("there is no memory at {address:#x}"));
+            return Err(no_memory(address));
         }
         self.outside.row(&[Some(self.t), Some(self.machine.nanoseconds() as i64), Some(i64::from(address)), before, read(&self.machine)]);
         self.t += 1;
@@ -266,7 +292,7 @@ fn record() -> Result<(), String> {
     machine.load(&program)?;
     for (address, word) in &o.words {
         if !machine.poke(*address, &word.to_le_bytes()) {
-            return Err(format!("there is no memory at {address:#x}"));
+            return Err(no_memory(*address));
         }
     }
     let mut flips = o.flips.iter().copied().peekable();
@@ -274,13 +300,15 @@ fn record() -> Result<(), String> {
     // What is flipped before the record begins is not in it.
     while let Some((when, address, bit)) = flips.next_if(|(when, ..)| *when < o.from) {
         stop = machine.run(when);
-        machine.flip(address, bit);
+        if !machine.flip(address, bit) {
+            return Err(no_memory(address));
+        }
     }
     if o.from > 0 && stop == Stop::Time {
         stop = machine.run(o.from);
     }
     if stop != Stop::Time {
-        return Err(format!("the program ends before that: {stop:?}"));
+        return Err(format!("the program ends before that: {}", ending(stop)));
     }
 
     std::fs::create_dir_all(&o.out).map_err(|why| why.to_string())?;
@@ -304,9 +332,10 @@ fn record() -> Result<(), String> {
     }
     memory.finish()?;
 
-    let end = machine.nanoseconds() + o.length;
+    let end = machine.nanoseconds().saturating_add(o.length);
     machine.log = Some(Vec::new());
     let mut r = Recorder {
+        start: machine.bus.clone(),
         machine,
         t: 1,
         instructions: BTreeMap::new(),
@@ -322,6 +351,9 @@ fn record() -> Result<(), String> {
             r.flip(address, bit)?;
         }
         stop = r.step()?;
+    }
+    if let Some((when, ..)) = flips.peek() {
+        return Err(format!("the recording ends before the flip at {} ms", *when as f64 / 1e6));
     }
     let mut instruction = table("instruction")?;
     for (pc, (i, word)) in &r.instructions {
@@ -349,7 +381,8 @@ fn record() -> Result<(), String> {
     for table in [r.step, r.trap, r.control, r.outside] {
         table.finish()?;
     }
-    eprintln!("{}: {} moments, up to {:.3} ms, {stop:?}", o.program.display(), r.t - 1, r.machine.nanoseconds() as f64 / 1e6);
+    let ms = r.machine.nanoseconds() as f64 / 1e6;
+    eprintln!("{}: {} moments, up to {ms:.3} ms, {}", o.program.display(), r.t - 1, ending(stop));
     Ok(())
 }
 
