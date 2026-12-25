@@ -11,7 +11,8 @@
   "scripts": {
     "record": "./record.sh",
     "test": "node --test \"test/*.test.ts\"",
-    "build": "tsc && vite build"
+    "build": "tsc && vite build",
+    "test:page": "node --test test/page.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.6.4"

@@ -14,7 +14,7 @@ export const CRASHES: readonly Crash[] = [
     {
         schema: 'crash2',
         title: 'A pointer that points elsewhere',
-        told: 'The bit was in a saved register of the guidance, which is a pointer to its data. Now it points 512 bytes too low. The guidance is interrupted again and again, so the kernel loads and saves the wrong pointer several times before anybody uses it. Then the guidance reads through it, and the memory there is not its own.',
+        told: 'The bit was in a saved register of the guidance, which is a pointer to its data. Now it points 512 bytes too low. The guidance calls the kernel three times, and each time the kernel saves and loads the wrong pointer. Then the guidance reads through it, and the memory there is not its own.',
     },
     {
         schema: 'crash3',

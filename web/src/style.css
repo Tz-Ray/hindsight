@@ -14,6 +14,7 @@
     background: var(--ground);
 }
 * { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
 [hidden] { display: none !important; }
 body { margin: 0 auto; max-width: 1480px; padding: 26px 30px 40px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 h1, h2, h3, p, ol, ul { margin: 0; padding: 0; }
@@ -74,7 +75,8 @@ main { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap:
 #chain small { grid-column: 2; padding-left: 10px; min-height: 20px; }
 #chain li.first small { display: none; }
 #chain time { text-align: right; padding-top: 5px; }
-#chain button { text-align: left; border-color: transparent; padding: 4px 9px 6px; display: grid; grid-template-columns: auto 1fr; column-gap: 14px; }
+#chain button { text-align: left; border-color: transparent; padding: 4px 9px 6px; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; }
+#chain code { overflow-wrap: anywhere; }
 #chain button[aria-current] { background: var(--sheet); border-color: var(--now); }
 #chain button span, #chain button i { grid-column: 1 / -1; color: var(--soft); font-style: normal; overflow-wrap: anywhere; }
 #chain button i { color: var(--hit); }

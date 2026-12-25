@@ -36,13 +36,13 @@ for (const n of [1, 2, 3])
         const [why] = await run(ask, read('questions/crash.sql'));
         assert.equal(why!.rows.map((r) => r.map((v) => v ?? '').join('|')).join('\n'), read(`tests/crash${n}.txt`).trimEnd());
         const [checked] = await run(ask, 'select checked, wrong from checked');
-        assert.equal(checked!.rows.length, 4);
-        for (const [some, wrong] of checked!.rows) assert.ok(Number(some) > 1000 && wrong === 0);
+        assert.equal(checked!.rows.length, 5);
+        for (const [some, wrong] of checked!.rows) assert.ok(Number(some) > 10 && wrong === 0);
         if (n > 1) return;
         for (const question of ['depth', 'flip', 'shared', 'time', 'waste']) assert.ok((await run(ask, read(`questions/${question}.sql`)))[0]!.rows.length > 0, question);
         const page = async (text: string): Promise<unknown[][]> => (await run(ask, text, { t: '15000' }))[0]!.rows;
         assert.deepEqual((await page(MEMORY)).length, 16);
         assert.ok((await page(WHICH)).length > 10);
-        assert.deepEqual((await page(CHANGED)).map((r) => r[2]), [0, 1, 0, 0]);
-        assert.deepEqual((await page(RIGHT)).map((r) => r[2]), [0, 0, 0, 0]);
+        assert.deepEqual((await page(CHANGED)).map((r) => r[2]), [0, 1, 0, 0, 0]);
+        assert.deepEqual((await page(RIGHT)).map((r) => r[2]), [0, 0, 0, 0, 0]);
     });

@@ -42,6 +42,8 @@ interface Link {
 interface Case {
     crash: Crash;
     db: Database;
+    /** How many instructions there are. Interrupts and changes from outside are moments too, so `last` is more. */
+    steps: number;
     last: number;
     clock: number[]; // by t, in nanoseconds
     turns: { since: number; until: number; stack: string }[];
@@ -51,6 +53,8 @@ interface Case {
 }
 
 let open: Case | undefined;
+/** The one that is open or on its way. */
+let shown: Crash | undefined;
 let now = 1;
 
 // ------------------------------------------------------------------------------------------------------------ the strip
@@ -142,7 +146,7 @@ select f.via, min(f.place), place_name(min(f.place)), f.source,
        (select l.at || '  ' || l.text from step s join listing l using (pc) where s.t = f.source),
        (select 'changed from outside' from outside o where o.t = f.source)
 from flow f where f.t = :t group by f.via, f.source order by f.via = 'path', f.via;
-select f.t, f.via, place_name(min(f.place)), (select l.at || '  ' || l.text from step s join listing l using (pc) where s.t = f.t)
+select f.t, f.via, place_name(min(f.place)), (select l.at || '  ' || l.text from step s join listing l using (pc) where s.t = f.t), count(*) over ()
 from flow f where f.source = :t and f.via <> 'path' group by f.t, f.via order by f.t limit 6;
 select * from registers(:t);`;
 
@@ -179,7 +183,9 @@ async function showMoment(): Promise<void> {
         return h('li', { className: kind !== 'path' && hit(Number(source)) ? 'hit' : '' }, line, jump(Number(source), h('code', {}, String(outside ?? text ?? ''))));
     });
     $('from').replaceChildren(...(sources.length ? sources : [none(now === flip() ? 'From outside. This is the radiation.' : 'It read nothing.')]));
-    const uses = to.map(([t, , place, text]) => h('li', { className: hit(Number(t)) ? 'hit' : '' }, h('span', {}, String(place)), jump(Number(t), h('code', {}, String(text)))));
+    const uses: HTMLElement[] = to.map(([t, , place, text]) => h('li', { className: hit(Number(t)) ? 'hit' : '' }, h('span', {}, String(place)), jump(Number(t), h('code', {}, String(text)))));
+    const more = Number(to[0]?.[4] ?? 0) - uses.length;
+    if (more > 0) uses.push(none(`and ${count(more)} more`));
     $('to').replaceChildren(...(uses.length ? uses : [none('Nobody has read what it wrote.')]));
     const read = new Set(from.map((r) => (r[0] === 'a' || r[0] === 'b' ? r[2] : null)));
     $('registers').replaceChildren(
@@ -216,7 +222,7 @@ function table({ fields, rows }: Answer): HTMLElement {
     const cell = (value: unknown, column: number): Child => {
         if (value === null) return '';
         if (MOMENTS.has(fields[column]!) && Number(value) >= 1 && Number(value) <= open!.last)
-            return h('button', { onclick: () => (go(Number(value)), $('strip').scrollIntoView({ behavior: 'smooth' })) }, count(Number(value)));
+            return h('button', { onclick: () => (go(Number(value)), $('strip').scrollIntoView()) }, count(Number(value)));
         return typeof value === 'number' ? count(value) : String(value);
     };
     const numeric = fields.map((_, i) => rows.every((r) => r[i] === null || typeof r[i] === 'number' || /^-?[\d.]+$/.test(String(r[i]))));
@@ -227,6 +233,13 @@ function table({ fields, rows }: Answer): HTMLElement {
     return h('table', {}, ...note, h('thead', {}, head), h('tbody', {}, ...body));
 }
 
+/** Without a database there is nobody to ask. */
+function questionsPossible(yes: boolean): void {
+    for (const button of [$<HTMLButtonElement>('run'), ...$('questions').querySelectorAll('button')]) button.disabled = !yes;
+}
+
+/** Questions that are not answered yet. They wait for each other. */
+let running = 0;
 async function ask(): Promise<void> {
     if (!open) return;
     const { db } = open;
@@ -234,6 +247,7 @@ async function ask(): Promise<void> {
     const seconds = (): string => `${((performance.now() - began) / 1000).toFixed(1)} s`;
     const took = $('took');
     const clock = setInterval(() => (took.textContent = `PostgreSQL is working on it, ${seconds()}`), 200);
+    running++;
     $<HTMLButtonElement>('run').disabled = true;
     $('stop').hidden = false;
     try {
@@ -247,7 +261,7 @@ async function ask(): Promise<void> {
         $('answer').replaceChildren(h('p', { className: 'wrong' }, error instanceof Error ? error.message : String(error)));
     } finally {
         clearInterval(clock);
-        if (open?.db === db) {
+        if (open?.db === db && --running === 0) {
             $<HTMLButtonElement>('run').disabled = false;
             $('stop').hidden = true;
         }
@@ -257,8 +271,10 @@ async function ask(): Promise<void> {
 // ----------------------------------------------------------------------------------------------------------- the start
 
 async function start(crash: Crash): Promise<void> {
-    open?.db.stop();
+    current?.stop();
     open = undefined;
+    shown = crash;
+    running = 0;
     asked++;
     for (const button of $('crashes').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.value === crash.schema));
     $('why-title').textContent = `Why it crashed: ${crash.title.toLowerCase()}`;
@@ -269,7 +285,7 @@ async function start(crash: Crash): Promise<void> {
     $('legend').textContent = '';
     $('took').textContent = '';
     $('stop').hidden = true;
-    $<HTMLButtonElement>('run').disabled = true;
+    questionsPossible(false);
     $('lanes').replaceChildren();
     $('wait').hidden = false;
     const db = new Database();
@@ -285,30 +301,33 @@ async function start(crash: Crash): Promise<void> {
         const [[first]] = (await db.rows('select ns from outside order by t limit 1')) as [[number]];
         times[chain[0]!.t] = Number(first);
         const touched = await db.rows(`select t from effects(${chain[0]!.t}, ${last}, decisions => false)`);
-        open = { crash, db, last, clock: times, chain, turns: turns.map(([since, until, stack]) => ({ since: Number(since), until: Number(until), stack: String(stack) })), hit: new Set(touched.map((r) => Number(r[0]))) };
+        open = { crash, db, steps: clock.length, last, clock: times, chain, turns: turns.map(([since, until, stack]) => ({ since: Number(since), until: Number(until), stack: String(stack) })), hit: new Set(touched.map((r) => Number(r[0]))) };
     } catch (error) {
         if (error instanceof Stopped) return;
+        shown = undefined;
         $('stage').textContent = `That did not work: ${error instanceof Error ? error.message : String(error)}`;
         return;
     }
     $('wait').hidden = true;
-    $<HTMLButtonElement>('run').disabled = false;
+    questionsPossible(true);
     drawChain();
     $('legend').replaceChildren(
-        `${count(open.last)} instructions, and who ran them. `,
+        `${count(open.steps)} instructions, and who ran them. `,
         h('span', { className: 'hit' }, 'Red'),
-        ` is what was computed from the flipped bit, ${count(open.hit.size)} in all. The line is the shortest way from the flip to the crash, ${milliseconds(crashed()).toFixed(1)} ms later. Press anywhere to go there.`,
+        ` is what was computed from the flipped bit, ${count(open.hit.size - 1)} in all. The line is the shortest way from the flip to the crash, ${milliseconds(crashed()).toFixed(1)} ms later. Press anywhere to go there.`,
     );
     go(crashed());
 }
 
 let current: Database | undefined;
 
-$('crashes').replaceChildren(
-    ...CRASHES.map((crash) =>
-        h('button', { value: crash.schema, onclick: () => (current?.stop(), void (location.hash = crash.schema), void start(crash)) }, crash.title),
-    ),
-);
+/** The crash that the address names, unless it is there already. */
+function show(): void {
+    const crash = CRASHES.find((c) => `#${c.schema}` === location.hash) ?? CRASHES[0]!;
+    if (crash !== shown) void start(crash);
+}
+
+$('crashes').replaceChildren(...CRASHES.map((crash) => h('button', { value: crash.schema, onclick: () => ((location.hash = crash.schema), show()) }, crash.title)));
 $('questions').replaceChildren(
     ...QUESTIONS.map(({ name, sql }) => h('button', { onclick: () => (($<HTMLTextAreaElement>('sql').value = sql.trim()), void ask()) }, name)),
 );
@@ -347,4 +366,5 @@ lanes.addEventListener('keydown', (event) => {
 });
 new ResizeObserver(drawStrip).observe($('strip'));
 
-void start(CRASHES.find((c) => `#${c.schema}` === location.hash) ?? CRASHES[0]!);
+addEventListener('hashchange', show);
+show();
