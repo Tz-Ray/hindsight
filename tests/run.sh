@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Everything that can be tested with a database: tests/run.sh
-# Needs PostgreSQL 16 or later, found with the variables that psql knows, and `cargo build --release --workspace --examples`.
-# It replaces the schemas "undisturbed" and "crash1" to "crash3".
+# Needs PostgreSQL 16 or later, found with the variables that psql knows, Python 3, and
+# `cargo build --release --workspace --examples --bins`.
+# It replaces the schemas "undisturbed", "crash1" to "crash3", "swapped", "tampered", and those with the names of tests/programs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -15,6 +16,9 @@ ask() { # SCHEMA QUERY
 run() { # SCHEMA FILE [psql options]
     PGOPTIONS="$PGOPTIONS -c search_path=$1,riscv" psql --no-psqlrc -qAtX -v ON_ERROR_STOP=1 "${@:3}" -f "$2"
 }
+agree() { # SCHEMA: does the computer in SQL do what was recorded? Prints how many moments it did, and in how many it did something else.
+    run "$1" tests/computer.sql -v "moments=${2:-100000}" | tail -1 | cut -d'|' -f1,4
+}
 expect() { # WHAT WANTED GOT
     if [[ $2 == "$3" ]]; then echo "ok       $1"; else printf 'FAILED   %s\n--- wanted\n%s\n--- got\n%s\n' "$1" "$2" "$3"; failed=1; fi
 }
@@ -23,14 +27,28 @@ record() { # NAME OPTIONS
     target/release/record programs/lander.elf --set 0x87000000=1 --set 0x87000008=1 "${@:2}" --out "$work/$1" 2>/dev/null
     sql/load.sh "$work/$1" "$1"
 }
+tamper() { # WHO_NOTICES TABLE CHANGE: a program in awk that changes the first row of traps/TABLE.copy that it likes
+    rm -rf "$work/tampered" && cp -R "$work/traps" "$work/tampered"
+    awk -F '\t' -v OFS='\t' "!done && $3 { done = 1 } { print }" "$work/traps/$2.copy" >"$work/tampered/$2.copy"
+    sql/load.sh "$work/tampered" tampered
+    expect "another $2: that is noticed by the check of $1" t "$(ask tampered "select wrong > 0 from checked where what = '$1'")"
+}
+follow() { # SCHEMA MOMENT...: does effects() find the same as a program that goes through the recording?
+    local starts="${*:2}"
+    expect "$1: what depends on moment ${starts// /, } is the same in a replay" "$(python3 tests/replay.py "$work/$1" "${@:2}")" \
+        "$(ask "$1" "select start, decisions, count(*), md5(string_agg(t::text, ',' order by t))
+                     from unnest(array[${starts// /,}]) with ordinality s(start, n), (values (false), (true)) d(decisions),
+                          effects(start, (select max(t) from step), decisions) group by n, start, decisions order by n, decisions" | sed 's/|f|/|false|/;s/|t|/|true|/')"
+}
 
 record undisturbed --for 12
-for what in "instructions of the program" steps "values read" "next instructions"; do
+for what in "instructions of the program" steps "values read" "next instructions" traps; do
     expect "$what: PostgreSQL finds $(ask undisturbed "select checked from checked where what = '$what'") as they should be" 0 \
         "$(ask undisturbed "select wrong from checked where what = '$what'")"
 done
 
-expect "nobody can change the recording without being noticed" "$(printf '%s|100|0\n' result a b address loaded stored pc)" \
+expect "nobody can change the recording without being noticed" "$(printf '%s|100|0\n' result a b address loaded 'loaded and result' stored pc
+        printf '%s|84|0\n' cause value)" \
     "$(run undisturbed tests/tamper.sql -v tries=100)"
 
 target/release/examples/decode "${WORDS:-100000}" >"$work/words"
@@ -38,8 +56,10 @@ expect "both decoders say the same about every compressed instruction and ${WORD
     "$(run undisturbed tests/decoders.sql <"$work/words" | tail -1 | cut -d'|' -f4)"
 
 moments=${MOMENTS:-60000}
-expect "the computer in one query does the same as the recorded one for $moments moments" 0 \
-    "$(run undisturbed tests/computer.sql -v "moments=$moments" | tail -1 | cut -d'|' -f4)"
+last=$(ask undisturbed "select max(t) from step")
+((moments < last)) || moments=$last
+expect "the computer in one query does the same as the recorded one for $moments moments" "$moments|0" "$(agree undisturbed "$moments")"
+expect "six of the seven tasks had a turn, and the kernel" 7 "$(ask undisturbed "select count(distinct stack) from turn")"
 
 # A flipped bit makes a loop run too often, one makes a pointer wrong, one moves a stack into that of another task.
 record crash1 --from 33 --for 8 --flip esc_context+252:3@33.6342
@@ -53,10 +73,64 @@ done
 lines=$(run crash1 questions/flip.sql | wc -l)
 expect "questions/flip.sql has an answer" yes "$( ((lines > 0)) && echo yes || echo no)"
 
-expect "this program never reads memory that nobody has written" "" "$(run undisturbed questions/unset.sql)"
+unset=$(run undisturbed questions/unset.sql)
+expect "this program never reads memory that nobody has written" "" "$unset"
 
 for question in time shared depth waste; do
     lines=$(run undisturbed "questions/$question.sql" | wc -l)
     expect "questions/$question.sql has an answer" yes "$( ((lines > 0)) && echo yes || echo no)"
 done
+expect "questions/waste.sql counts an instruction once each time" 0 "$(run crash1 questions/waste.sql | while IFS='|' read -r at _ times _; do
+    ask crash1 "select $times - count(*) from step join listing using (pc) where at = '$at'"
+done | grep -cv '^0$')"
+
+# What a value goes to. The bit is in a register that the kernel loads into mscratch, where the value of another task takes its place.
+record swapped --from 33 --for 8 --flip esc_context+52:0@33.6342
+follow swapped 1
+for n in 1 2 3; do
+    # shellcheck disable=SC2046 # a list of numbers
+    follow "crash$n" $(ask "crash$n" "select min(t) from outside") 1000 9000 17000
+done
+expect "a control register was last written by the latest trap" 0 \
+    "$(ask crash1 "select count(*) from flow f where via = 'control' and place = 834 and source < (select max(t) from trap where t < f.t)")"
+
+# Small programs, about what the lander does not do
+for name in devices nohandler traps values; do
+    target/release/record "tests/programs/$name.elf" --out "$work/$name" 2>/dev/null
+    sql/load.sh "$work/$name" "$name"
+    expect "$name: nothing is wrong with the recording" 0 "$(ask "$name" "select sum(wrong) from checked")"
+    expect "$name: the computer in one query does the same" "$(ask "$name" "select greatest((select max(t) from step), (select max(t) from trap))")|0" "$(agree "$name")"
+done
+at() { ask values "select min(t) + ${2:-0} from step where pc = (select address from symbol where name = '$1')"; }
+
+expect "a pointer to nowhere is explained" "|9|_start+30|addi a0, zero, 0| -> a0 = 0x00000000
+a0|12|_start+40|lw a1, 8(a0)|a0 = 0x00000000 -> load access fault at 0x00000008" "$(run traps questions/crash.sql)"
+expect "what is read from a device was not written by the program" "|1" \
+    "$(ask devices "select source, count(*) from flow join step using (t) where pc = (select address from symbol where name = 'read') and via = 'memory' group by 1")"
+expect "questions/unset.sql finds memory that nobody has written" "nobody|unset|lw t5, 0(t0)|1" "$(run values questions/unset.sql)"
+
+# shellcheck disable=SC2046
+follow values $(ask values "select t from step")
+expect "causes(), effects() and chain() agree about any two moments" 0 "$(ask values "
+    select count(*) from step a join step b on a.t < b.t, (values (false), (true)) d(decisions)
+    where (a.t in (select causes(b.t, 1, decisions))) <> (b.t in (select effects(a.t, b.t, decisions)))
+       or (a.t in (select causes(b.t, 1, decisions))) <> exists (select from chain(a.t, b.t, decisions))")"
+expect "a control register was written by the last one who did, though it stayed the same" "$(at second)" \
+    "$(ask values "select source from flow where t = $(at second 1) and via = 'control'")"
+expect "sc.w without lr.w stores nothing" "|$(at take)" \
+    "$(ask values "select (select stored from step where t = $(at again)), (select min(source) from flow where t = $(at look) and via = 'memory')")"
+for what in swap exchange add call; do
+    expect "$what: the old value does not depend on the new one" 0 "$(ask values "select count(*) from chain($(at $what -1), $(at $what 1), false)")"
+done
+
+# One number of a recording changes, and everything is loaded again. Each part of the check finds what no other can.
+# shellcheck disable=SC2016 # $3 is for awk.
+{
+    tamper "instructions of the program" instruction '($3 += 16)'
+    tamper steps step '$6 + 0 > 100 && ($6 += 1)'
+    tamper "values read" step '$8 + 0 > 100 && $6 == $8 && ($6 += 1) && ($8 += 1)'
+    tamper "next instructions" step 'NR > 100 && ($3 += 2)'
+    tamper traps trap '$3 == 5 && ($3 = 7)'
+    tamper traps trap '$5 + 0 > 100 && ($5 += 4)'
+}
 exit $failed
