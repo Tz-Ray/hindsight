@@ -4,7 +4,8 @@
 -- A row is the whole computer: registers, memory, control registers, clock. The recursive part turns it into the next one.
 -- Enough of a computer for a real-time kernel: user mode, memory protection, a clock with an alarm, and interrupts. Its devices are
 -- that clock, the software interrupt, the switch, and a UART that can always send and never receives. There is no interrupt
--- controller, and a program that asks one gets 0.
+-- controller, and a program that asks one gets 0. The same goes for control registers that are not here, such as the counters. And it
+-- is not exact about an instruction or an access at an odd address that lies across the border of two entries of memory protection.
 
 -- Every place where an instruction could begin
 create table code (pc bigint primary key, word bigint not null, length smallint not null, rd smallint, rs1 smallint, rs2 smallint, imm bigint, op text not null);
@@ -60,8 +61,8 @@ stable language sql begin atomic
 with recursive computer as (
     select 0::bigint as t, s.ns, s.pc,
            array[0] || (select array_agg(value order by number) from start_register) as x,
-           (select string_agg(set_byte('\x00', 0, value), '' order by address) from start_memory
-            where address < 2147483648 + (select count(*) from start_memory where address < 2264924160)) as memory,
+           -- The last 4096 bytes are the page at 0x87000000.
+           (select string_agg(set_byte('\x00', 0, value), '' order by address) from start_memory) as memory,
            true as kernel,
            (select value from start_control where number = 768) as status,
            0::bigint as enabled, 0::bigint as vector, 0::bigint as scratch, 0::bigint as epc, 0::bigint as why, 0::bigint as about,
@@ -84,8 +85,8 @@ with recursive computer as (
            case when trap.cause is not null then (m.vector & 4294967292) + case when m.vector & 1 = 1 and now.interrupt is not null then 4 * (now.interrupt & 255) else 0 end
                 when i.op = 'mret' then m.epc else next(i.op, m.pc, i.length, i.imm, r.a, r.b, v.loaded) end,
            case when d.result is not null then m.x[:i.rd] || d.result || m.x[i.rd + 2:] else m.x end,
-           case when d.stored is not null and at.address >= 2147483648
-                then overlay(m.memory placing little(d.stored, at.bytes) from (at.address - 2147483647)::int) else m.memory end,
+           case when d.stored is not null and there.place is not null
+                then overlay(m.memory placing little(d.stored, at.bytes) from there.place + 1) else m.memory end,
            case when trap.cause is not null then true when i.op = 'mret' then m.status & 6144 <> 0 else m.kernel end,
            case when trap.cause is not null
                 then m.status & ~6280::bigint | case when m.kernel then 6144 else 0 end | case when m.status & 8 <> 0 then 128 else 0 end
@@ -127,27 +128,29 @@ with recursive computer as (
          cross join lateral (select m.x[i.rs1 + 1] as a, m.x[i.rs2 + 1] as b offset 0) r
          cross join lateral (select riscv.address(i.op, i.imm, r.a) as address, bytes(i.op) as bytes, i.op ~ '^(l[bhw]|lr|amo)' as loads, i.op ~ '^(s[bhw]$|sc|amo)' as stores offset 0) at
          cross join lateral (
-             select m.pc between 2147483648 and 2147483648 + length(m.memory) - 2 or m.pc between 2264924160 and 2264928254 as code,
-                    at.address between 2147483648 and 2147483648 + length(m.memory) - at.bytes or at.address between 2264924160 and 2264928256 - at.bytes
-                    or at.address in (1048576, 33554432, 33570816, 33570820, 33603576, 33603580)
-                    or at.address between 201326592 and 203423748 or at.address between 268435456 and 268435463 as data offset 0) there
+             select m.pc between 2147483648 and 2147483648 + length(m.memory) - 4096 - 2 or m.pc between 2264924160 and 2264928254 as code,
+                    place, place is not null or at.address in (1048576, 33554432, 33570816, 33570820, 33603576, 33603580)
+                    or at.address between 201326592 and 203423748 or at.address between 268435456 and 268435463 as data
+             from (select case when at.address between 2147483648 and 2147483648 + length(m.memory) - 4096 - at.bytes then at.address - 2147483648
+                               when at.address between 2264924160 and 2264928256 - at.bytes then at.address - 2264928256 + length(m.memory) end::int as place) p offset 0) there
          cross join lateral (
-             select cause, case cause when 1 then m.pc when 2 then i.word when 3 then m.pc when 5 then at.address when 7 then at.address else 0 end as about
+             select cause, case when cause in (1, 3) then m.pc when cause = 2 then i.word when cause between 4 and 7 then at.address else 0 end as about
              from (select case
                  when now.interrupt is not null then now.interrupt
                  when i.op is null and not (there.code and (m.kernel or m.may_run @> int8range(m.pc, m.pc + 4))) then 1
                  when i.op = 'illegal' or not m.kernel and (i.op in ('mret', 'wfi', 'sfencevma') or i.op like 'csr%') then 2
                  when i.op = 'ebreak' then 3
                  when i.op = 'ecall' then case when m.kernel then 11 else 8 end
+                 when at.address % 4 <> 0 and i.op = 'lrw' then 4
+                 when at.address % 4 <> 0 and (i.op = 'scw' or i.op like 'amo%') then 6
                  when at.loads and not at.stores and (not there.data or not m.kernel and not m.may_read @> int8range(at.address, at.address + at.bytes)) then 5
-                 when at.stores and (not there.data or not m.kernel and not m.may_write @> int8range(at.address, at.address + at.bytes)) then 7
+                 -- Without the lr.w before it, sc.w does not even try.
+                 when at.stores and (i.op <> 'scw' or m.held = r.a) and (not there.data or not m.kernel and not m.may_write @> int8range(at.address, at.address + at.bytes)) then 7
                  end::bigint as cause) x offset 0) trap
          cross join lateral (
              select case
                  when trap.cause is not null then null
-                 when at.loads and at.address >= 2264924160 then (select sum(value::bigint << 8 * (n.address - at.address)::int)::bigint from start_memory n
-                                                                  where n.address >= at.address and n.address < at.address + at.bytes)
-                 when at.loads and at.address >= 2147483648 then riscv.number(m.memory, (at.address - 2147483648)::int, at.bytes)
+                 when at.loads and there.place is not null then riscv.number(m.memory, there.place, at.bytes)
                  when at.loads then case at.address
                      when 33554432 then m.software::int when 33570816 then m.compare & 4294967295 when 33570820 then m.compare >> 32 & 4294967295
                      when 33603576 then now.after / 100 & 4294967295 when 33603580 then now.after / 100 >> 32
@@ -159,7 +162,7 @@ with recursive computer as (
                      else case when i.imm between 928 and 931 then m.config[i.imm - 927] when i.imm between 944 and 959 then m.area[i.imm - 943] else 0 end end
                  end as loaded offset 0) v
          cross join lateral (
-             select case when trap.cause is null and (i.op <> 'scw' or m.held = r.a and m.held_value = riscv.number(m.memory, (r.a - 2147483648)::int, 4))
+             select case when trap.cause is null and (i.op <> 'scw' or case when m.held = r.a then m.held_value = riscv.number(m.memory, there.place, 4) end)
                           and not (i.op ~ '^csrr[sc]' and (i.word >> 15 & 31) = 0)
                          then riscv.stored(i.op, i.word, r.a, r.b, v.loaded) end as stored offset 0) w
          cross join lateral (

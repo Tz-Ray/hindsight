@@ -102,7 +102,7 @@ expect "a control register was last written by the latest trap" 0 \
     "$(ask crash1 "select count(*) from flow f where via = 'control' and place = 834 and source < (select max(t) from trap where t < f.t)")"
 
 # Small programs, about what the lander does not do
-for name in devices jumps nohandler traps values; do
+for name in atomics devices jumps nohandler traps values; do
     small "$name" "$name"
     expect "$name: nothing is wrong with the recording" 0 "$(ask "$name" "select sum(wrong) from checked")"
     expect "$name: the computer in one query does the same" "$(ask "$name" "select greatest((select max(t) from step), (select max(t) from trap))")|0" "$(agree "$name")"
@@ -126,13 +126,17 @@ expect "a word that is there to fail is explained, with the number that led ther
 a0|below_two+2|bltu a0, t0, below_two+8|a0 = 0x00000003, t0 = 0x00000002 -> goes on
 decided by that|below_two+6|jal ra, failed| -> ra = 0x80000096
 decided by that|failed|illegal| -> illegal instruction, word 0x00000000" "$(origin 3)"
+expect "an atomic instruction at an odd address is explained" "|4|_start+12|auipc a0, 1| -> a0 = 0x8000100c
+a0|5|_start+16|addi a0, a0, -12|a0 = 0x8000100c -> a0 = 0x80001000
+a0|22|_start+70|addi a5, a0, 2|a0 = 0x80001000 -> a5 = 0x80001002
+a5|23|_start+74|lrw a4, (a5)|a5 = 0x80001002 -> load address misaligned at word+2" "$(run atomics questions/crash.sql)"
 expect "what is read from a device was not written by the program" "|1" \
     "$(ask devices "select source, count(*) from flow join step using (t) where pc = (select address from symbol where name = 'read') and via = 'memory' group by 1")"
 expect "questions/unset.sql finds memory that nobody has written" "nobody|unset|lw t5, 0(t0)|1" "$(run values questions/unset.sql)"
 
 # shellcheck disable=SC2046
 follow values $(ask values "select t from step")
-expect "origin() only names causes" "0|0" "$(for name in jumps values; do
+expect "origin() only names causes" "0|0|0" "$(for name in atomics jumps values; do
     ask "$name" "select sum((select count(*) from origin(s.t) o where o.t not in (select t from causes(s.t)))) from step s"
 done | paste -sd'|')"
 expect "causes(), effects() and chain() agree about any two moments" 0 "$(ask values "

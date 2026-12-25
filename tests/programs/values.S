@@ -45,6 +45,11 @@ look:
 unset:
     lw t5, 0(t0)
 
+    # The page at 0x87000000 keeps what is written, too.
+    li t0, 0x87000000
+    sw t1, 16(t0)
+    lw t2, 16(t0)
+
     # The address to come back to does not depend on the pointer.
     la t0, routine
 call:

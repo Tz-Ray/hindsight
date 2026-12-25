@@ -25,6 +25,9 @@ _start:
     try sh a1, 6(a2)
     try lr.w a1, (a2)
     try amoadd.w a1, a2, (a2)
+    try sc.w a6, a1, (a2)       # no exception: without lr.w before it, it does not even try
+    addi a4, sp, 2
+    try lr.w a1, (a4)           # an odd address
     try jr a0
     try jalr a3, 4(a2)
 
@@ -35,8 +38,9 @@ _start:
     try ebreak
     try ecall
 
-    # No load has changed a1. Otherwise the status is 1.
-    li t0, 0x1234
+    # No load has changed a1, and sc.w has put 1 into a6. Otherwise the status is 1.
+    li t0, 0x1235
+    add a1, a1, a6
     sub a1, a1, t0
     snez a1, a1
     slli a1, a1, 16

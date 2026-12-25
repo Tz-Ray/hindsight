@@ -30,6 +30,12 @@ fn a_handler_that_cannot_run_is_the_end() {
     assert_eq!(causes, [2, 1], "an illegal instruction, and then there is nothing to fetch");
 }
 
+/// The program adds up what sc.w puts into its register and the causes of all exceptions.
+#[test]
+fn atomic_instructions_fail_as_the_manual_says() {
+    assert_eq!(machine("atomics").run(1_000_000), Stop::Exit(0));
+}
+
 #[test]
 fn the_alarm_can_be_turned_off_and_a_failed_store_leaves_no_trace() {
     for name in ["devices", "values"] {

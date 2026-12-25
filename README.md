@@ -132,8 +132,8 @@ npm run build    # into web/dist, for any web server
   time around a crash and not the whole landing, which takes half a minute.
 - **What the check leaves out:** whether an interrupt or a refused access should have come when none did, or the other way round, what
   devices answer, what goes into `mstatus` and the registers of memory protection, the clock, and which decision led to a step. All but
-  the last, `computer` works out as well, but only for recordings that begin with the start of the program, and it has no interrupt
-  controller.
+  the last, `computer` works out as well, but only for recordings that begin with the start of the program. It has no interrupt
+  controller and no counters, and is not exact about what lies across the border of two areas of memory protection.
 - **Causes are those of this one run.** That an instruction depends on a branch is known from the program's structure. That something would
   have been different *without* a cause is not proven: to know that, record again without it and compare.
 - **Without a flipped bit, the answer is one way back from the crash.** Where two values were added or compared, it follows the older
